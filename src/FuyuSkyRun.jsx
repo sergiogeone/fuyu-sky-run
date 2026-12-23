@@ -114,6 +114,7 @@ export default function FuyuSkyRun({
   const mutedRef = useRef(false);
   useEffect(() => {
     mutedRef.current = muted;
+    sfx.setMusicMuted(muted);
   }, [muted]);
 
   useEffect(() => {
@@ -131,6 +132,7 @@ export default function FuyuSkyRun({
   const gameRef = useRef(null);
 
   const resetAndStart = useCallback(() => {
+    sfx.stopFlightMusic();
     gameRef.current = {
       status: 'playing',
       elapsed: 0,
@@ -265,6 +267,7 @@ export default function FuyuSkyRun({
             g.isFlying = false;
             g.invulnTimer = Math.max(g.invulnTimer, 1.2);
             g.onGround = false;
+            sfx.stopFlightMusic();
           }
         } else {
           g.fuyuVy += 1740 * dt;
@@ -363,6 +366,7 @@ export default function FuyuSkyRun({
             g.obstacles.splice(i, 1);
             if (g.lives <= 0) {
               g.status = 'gameover';
+              sfx.stopFlightMusic();
               sfx.gameOver(mutedRef.current);
               setUiState('gameover');
               if (onGameOverRef.current) {
@@ -417,6 +421,7 @@ export default function FuyuSkyRun({
                 });
               }
               sfx.takeoff(mutedRef.current);
+              sfx.startFlightMusic(mutedRef.current);
             } else {
               sfx.bone(mutedRef.current);
             }
@@ -679,7 +684,10 @@ export default function FuyuSkyRun({
     };
 
     rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      sfx.stopFlightMusic();
+    };
   }, []);
 
   return (
