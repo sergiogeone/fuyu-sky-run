@@ -683,7 +683,7 @@ export default function FuyuSkyRun({
   }, []);
 
   return (
-    <div className="relative w-full select-none">
+    <div className="relative w-full select-none space-y-3">
       <div className="relative rounded-2xl overflow-hidden border border-black/15 dark:border-white/15 bg-[#0F172A] shadow-2xl">
         <canvas
           ref={canvasRef}
@@ -775,6 +775,23 @@ export default function FuyuSkyRun({
           </div>
         )}
       </div>
+
+      {/* Mobile Jump / Flap Button below the game screen (outside fullscreen) */}
+      {!isFullscreen && (
+        <div className="md:hidden">
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              triggerAction();
+            }}
+            style={{ touchAction: 'manipulation' }}
+            className="w-full py-4 rounded-2xl font-mono text-sm font-bold uppercase tracking-wider bg-[#141619] active:bg-[#0891B2] text-white dark:bg-[#00DCDC] dark:active:bg-cyan-300 dark:text-[#081020] shadow-lg active:scale-[0.98] transition select-none cursor-pointer"
+          >
+            {uiState === 'playing' ? 'Saltar / Aletear' : uiState === 'gameover' ? 'Jugar de nuevo' : 'Empezar'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
