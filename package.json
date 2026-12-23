@@ -1,0 +1,19 @@
+{
+  "name": "fuyu-sky-run",
+  "version": "1.0.0",
+  "description": "Fuyu's Sky Run — 16-bit SNES/GBA endless runner web game starring Fuyu & Fuyur",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "peerDependencies": {
+    "lucide-react": ">=0.400.0",
+    "react": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sergiogeone/fuyu-sky-run.git"
+  },
+  "license": "MIT"
+}
