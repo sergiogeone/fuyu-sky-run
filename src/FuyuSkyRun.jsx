@@ -172,6 +172,7 @@ export default function FuyuSkyRun({ onGameOver, modalOpen = false, restartSigna
 
   const triggerAction = useCallback(() => {
     if (modalOpenRef.current) return;
+    sfx.unlock();
     const g = gameRef.current;
     if (!g || g.status !== 'playing') {
       resetAndStart();
@@ -693,8 +694,10 @@ export default function FuyuSkyRun({ onGameOver, modalOpen = false, restartSigna
         {/* Mute button */}
         <button
           type="button"
+          onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
+            sfx.unlock();
             setMuted((m) => !m);
           }}
           title={muted ? 'Activar sonido' : 'Silenciar sonido'}

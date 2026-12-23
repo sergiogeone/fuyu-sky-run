@@ -1,4 +1,5 @@
 let audioCtx = null;
+let unlocked = false;
 
 function getCtx() {
   if (typeof window === 'undefined') return null;
@@ -6,7 +7,7 @@ function getCtx() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (Ctx) audioCtx = new Ctx();
   }
-  if (audioCtx && audioCtx.state === 'suspended') {
+  if (audioCtx && audioCtx.state !== 'running') {
     audioCtx.resume().catch(() => {});
   }
   return audioCtx;
@@ -32,6 +33,20 @@ function playTone(freq, duration, type = 'square', volume = 0.08, slideTo = null
 }
 
 export const sfx = {
+  unlock() {
+    const ctx = getCtx();
+    if (!ctx || unlocked) return;
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      unlocked = true;
+    } catch {
+      // ignore
+    }
+  },
   jump(muted) {
     if (muted) return;
     playTone(320, 0.11, 'square', 0.07, 620);
