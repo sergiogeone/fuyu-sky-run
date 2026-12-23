@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { sfx } from './sfx';
 import { loadGameSprites } from './sprites';
 
@@ -93,7 +93,13 @@ export function formatScoreTime(seconds) {
   return mins > 0 ? `${String(mins).padStart(2, '0')}:${rem}` : `${s.toFixed(1)}s`;
 }
 
-export default function FuyuSkyRun({ onGameOver, modalOpen = false, restartSignal = 0 }) {
+export default function FuyuSkyRun({
+  onGameOver,
+  modalOpen = false,
+  restartSignal = 0,
+  isFullscreen = false,
+  onToggleFullscreen
+}) {
   const canvasRef = useRef(null);
   const onGameOverRef = useRef(onGameOver);
   onGameOverRef.current = onGameOver;
@@ -690,6 +696,23 @@ export default function FuyuSkyRun({ onGameOver, modalOpen = false, restartSigna
           style={{ touchAction: 'none' }}
           className="w-full aspect-video block cursor-pointer"
         />
+
+        {/* Fullscreen button (opposite corner of mute) */}
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFullscreen();
+            }}
+            title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+            aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+            className="absolute bottom-3 left-3 z-20 p-2 rounded-lg bg-black/60 hover:bg-black/80 text-white border border-white/15 transition cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+        )}
 
         {/* Mute button */}
         <button
