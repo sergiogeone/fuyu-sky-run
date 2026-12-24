@@ -749,23 +749,14 @@ export default function FuyuSkyRun({
         {uiState === 'idle' && (
           <div
             onClick={triggerAction}
-            className="absolute inset-0 z-10 flex flex-col items-center justify-between p-4 sm:p-6 text-center cursor-pointer overflow-hidden"
+            className="absolute inset-0 z-10 flex flex-col items-center justify-end p-4 sm:p-6 text-center cursor-pointer overflow-hidden"
           >
             <img
               src={welcomeBg}
               alt="Fuyu's Sky Run"
               className="absolute inset-0 w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#081020]/80 via-transparent to-[#081020]/85" />
-
-            <div className="relative z-10 pt-1 sm:pt-3">
-              <h3
-                className="font-display text-2xl sm:text-4xl font-black tracking-tight text-white uppercase"
-                style={{ textShadow: '0 3px 0 #081020, 0 0 18px rgba(0, 220, 220, 0.55)' }}
-              >
-                Fuyu&apos;s Sky Run
-              </h3>
-            </div>
+            <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#081020]/75 to-transparent" />
 
             <div className="relative z-10 pb-1 sm:pb-2">
               <button
