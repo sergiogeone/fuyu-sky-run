@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
 import { sfx } from './sfx';
 import { loadGameSprites } from './sprites';
+import welcomeBg from './assets/welcome_bg.webp';
+import gameoverFuyu from './assets/gameover_fuyu.webp';
 
 const W = 768;
 const H = 432;
@@ -98,7 +100,8 @@ export default function FuyuSkyRun({
   modalOpen = false,
   restartSignal = 0,
   isFullscreen = false,
-  onToggleFullscreen
+  onToggleFullscreen,
+  gameOverContent = null
 }) {
   const canvasRef = useRef(null);
   const onGameOverRef = useRef(onGameOver);
@@ -182,8 +185,11 @@ export default function FuyuSkyRun({
     if (modalOpenRef.current) return;
     sfx.unlock();
     const g = gameRef.current;
-    if (!g || g.status !== 'playing') {
+    if (!g) {
       resetAndStart();
+      return;
+    }
+    if (g.status !== 'playing') {
       return;
     }
     if (g.isFlying) {
@@ -200,6 +206,8 @@ export default function FuyuSkyRun({
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (modalOpenRef.current) return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
         e.preventDefault();
         triggerAction();
@@ -737,55 +745,90 @@ export default function FuyuSkyRun({
           {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
         </button>
 
-        {/* Start Overlay */}
+        {/* Welcome Screen */}
         {uiState === 'idle' && (
           <div
             onClick={triggerAction}
-            className="absolute inset-0 z-10 bg-black/45 backdrop-blur-[1px] flex flex-col items-center justify-center p-4 text-center cursor-pointer"
+            className="absolute inset-0 z-10 flex flex-col items-center justify-between p-4 sm:p-6 text-center cursor-pointer overflow-hidden"
           >
-            <div className="bg-[#0F172A]/90 border border-cyan-400/40 rounded-2xl px-6 py-5 max-w-md space-y-2.5 shadow-xl">
-              <p className="font-mono text-xs uppercase tracking-widest text-[#00DCDC] font-bold">
-                SNES / GBA Pixel Art
-              </p>
-              <h3 className="font-display text-2xl font-bold text-white">
+            <img
+              src={welcomeBg}
+              alt="Fuyu's Sky Run"
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#081020]/80 via-transparent to-[#081020]/85" />
+
+            <div className="relative z-10 pt-1 sm:pt-3 space-y-1">
+              <h3
+                className="font-display text-2xl sm:text-4xl font-black tracking-tight text-white uppercase"
+                style={{ textShadow: '0 3px 0 #081020, 0 0 18px rgba(0, 220, 220, 0.55)' }}
+              >
                 Fuyu&apos;s Sky Run
               </h3>
-              <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                Recoge huesos (+5 pts) para transformarte en Fuyur y atrapa huesos brillantes en el cielo (+15 pts) esquivando aviones. ¡Un choque y pierdes!
+              <p className="text-[11px] sm:text-xs font-mono text-cyan-200/95 drop-shadow">
+                Huesos +5 pts · Vuela como Fuyur +15 pts · ¡1 vida!
               </p>
-              <div className="pt-1">
-                <span className="inline-block font-mono text-xs font-bold bg-[#00DCDC] text-[#081020] px-4 py-2 rounded-full">
-                  {spritesReady ? 'Pulsa ESPACIO o TOCA para empezar' : 'Cargando sprites...'}
-                </span>
-              </div>
+            </div>
+
+            <div className="relative z-10 pb-1 sm:pb-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  triggerAction();
+                }}
+                className="font-mono text-xs sm:text-sm font-bold uppercase tracking-wider bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-6 py-2.5 rounded-full shadow-xl border-2 border-white/80 transition cursor-pointer"
+              >
+                {spritesReady ? 'Empezar partida' : 'Cargando...'}
+              </button>
             </div>
           </div>
         )}
 
-        {/* Game Over Overlay (shown only after parent Save/Replay modals are dismissed) */}
+        {/* Street Fighter 2 Style Game Over Screen */}
         {uiState === 'gameover' && !modalOpen && (
-          <div className="absolute inset-0 z-10 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
-            <div className="bg-[#0F172A]/95 border border-rose-400/40 rounded-2xl px-6 py-5 max-w-sm space-y-3 shadow-xl">
-              <p className="font-mono text-xs uppercase tracking-widest text-rose-400 font-bold">
-                Fin de la partida
-              </p>
-              <p className="font-display text-2xl font-bold text-white">
-                Puntos: {gameRef.current?.score || 0} pts
-              </p>
-              <button
-                type="button"
-                onClick={resetAndStart}
-                className="font-mono text-xs font-bold bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-5 py-2.5 rounded-full transition cursor-pointer"
-              >
-                Jugar de nuevo
-              </button>
+          <div className="absolute inset-0 z-10 bg-[#090F1E]/95 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+            <div className="w-full max-w-xl flex flex-col sm:flex-row items-center gap-4 sm:gap-6">
+              <div className="shrink-0">
+                <img
+                  src={gameoverFuyu}
+                  alt="Fuyu derrotado"
+                  className="w-24 h-24 sm:w-40 sm:h-40 rounded-xl object-cover border-2 border-rose-500/70 shadow-2xl"
+                />
+              </div>
+
+              <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
+                <div>
+                  <p
+                    className="font-display text-2xl sm:text-3xl font-black uppercase tracking-wider text-rose-500"
+                    style={{ textShadow: '0 2px 0 #000' }}
+                  >
+                    GAME OVER
+                  </p>
+                  <p className="font-display text-lg sm:text-xl font-bold text-white">
+                    Puntos: <span className="text-[#00DCDC]">{gameRef.current?.score || 0} pts</span>
+                  </p>
+                </div>
+
+                {gameOverContent ? (
+                  gameOverContent
+                ) : (
+                  <button
+                    type="button"
+                    onClick={resetAndStart}
+                    className="font-mono text-xs font-bold bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-5 py-2.5 rounded-full transition cursor-pointer"
+                  >
+                    Jugar de nuevo
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
       </div>
 
       {/* Mobile Jump / Flap Button below the game screen (outside fullscreen) */}
-      {!isFullscreen && (
+      {!isFullscreen && uiState !== 'gameover' && (
         <div className="md:hidden">
           <button
             type="button"
@@ -796,7 +839,7 @@ export default function FuyuSkyRun({
             style={{ touchAction: 'manipulation' }}
             className="w-full py-4 rounded-2xl font-mono text-sm font-bold uppercase tracking-wider bg-[#141619] active:bg-[#0891B2] text-white dark:bg-[#00DCDC] dark:active:bg-cyan-300 dark:text-[#081020] shadow-lg active:scale-[0.98] transition select-none cursor-pointer"
           >
-            {uiState === 'playing' ? 'Saltar / Aletear' : uiState === 'gameover' ? 'Jugar de nuevo' : 'Empezar'}
+            {uiState === 'playing' ? 'Saltar / Aletear' : 'Empezar'}
           </button>
         </div>
       )}
