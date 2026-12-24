@@ -786,27 +786,28 @@ export default function FuyuSkyRun({
         {uiState === 'gameover' && !modalOpen && (
           <div className="absolute inset-0 z-10 bg-[#090F1E]/95 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
             <div className="w-full max-w-xl flex flex-row items-center gap-3.5 sm:gap-6">
-              <div className="relative shrink-0 w-28 h-28 sm:w-44 sm:h-44 rounded-xl overflow-hidden border-2 border-rose-500/75 shadow-2xl">
-                <img
-                  src={gameoverFuyu}
-                  alt="Fuyu derrotado"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent pt-5 pb-1.5 px-2 text-center">
-                  <p
-                    className="font-display text-sm sm:text-xl font-black uppercase tracking-wider text-rose-500 leading-none"
-                    style={{ textShadow: '0 2px 0 #000' }}
-                  >
-                    GAME OVER
-                  </p>
+              <div className="shrink-0 flex flex-col items-center space-y-1.5">
+                <p className="font-display text-sm sm:text-xl font-bold text-white leading-none">
+                  Puntos: <span className="text-[#00DCDC]">{gameRef.current?.score || 0} pts</span>
+                </p>
+                <div className="relative w-24 h-24 sm:w-40 sm:h-40 rounded-xl overflow-hidden border-2 border-rose-500/75 shadow-2xl">
+                  <img
+                    src={gameoverFuyu}
+                    alt="Fuyu derrotado"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent pt-5 pb-1.5 px-2 text-center">
+                    <p
+                      className="font-display text-xs sm:text-lg font-black uppercase tracking-wider text-rose-500 leading-none"
+                      style={{ textShadow: '0 2px 0 #000' }}
+                    >
+                      GAME OVER
+                    </p>
+                  </div>
                 </div>
               </div>
 
               <div className="flex-1 min-w-0 text-left space-y-2.5">
-                <p className="font-display text-lg sm:text-2xl font-bold text-white">
-                  Puntos: <span className="text-[#00DCDC]">{gameRef.current?.score || 0} pts</span>
-                </p>
-
                 {gameOverContent ? (
                   gameOverContent
                 ) : (
