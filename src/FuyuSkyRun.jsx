@@ -758,16 +758,13 @@ export default function FuyuSkyRun({
             />
             <div className="absolute inset-0 bg-gradient-to-b from-[#081020]/80 via-transparent to-[#081020]/85" />
 
-            <div className="relative z-10 pt-1 sm:pt-3 space-y-1">
+            <div className="relative z-10 pt-1 sm:pt-3">
               <h3
                 className="font-display text-2xl sm:text-4xl font-black tracking-tight text-white uppercase"
                 style={{ textShadow: '0 3px 0 #081020, 0 0 18px rgba(0, 220, 220, 0.55)' }}
               >
                 Fuyu&apos;s Sky Run
               </h3>
-              <p className="text-[11px] sm:text-xs font-mono text-cyan-200/95 drop-shadow">
-                Huesos +5 pts · Vuela como Fuyur +15 pts · ¡1 vida!
-              </p>
             </div>
 
             <div className="relative z-10 pb-1 sm:pb-2">
@@ -788,7 +785,7 @@ export default function FuyuSkyRun({
         {/* Street Fighter 2 Style Game Over Screen */}
         {uiState === 'gameover' && !modalOpen && (
           <div className="absolute inset-0 z-10 bg-[#090F1E]/95 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-            <div className="w-full max-w-xl flex flex-col sm:flex-row items-center gap-4 sm:gap-6">
+            <div className="w-full max-w-xl flex flex-row items-center gap-3.5 sm:gap-6">
               <div className="shrink-0">
                 <img
                   src={gameoverFuyu}
@@ -797,15 +794,15 @@ export default function FuyuSkyRun({
                 />
               </div>
 
-              <div className="flex-1 min-w-0 text-center sm:text-left space-y-2.5">
+              <div className="flex-1 min-w-0 text-left space-y-2">
                 <div>
                   <p
-                    className="font-display text-2xl sm:text-3xl font-black uppercase tracking-wider text-rose-500"
+                    className="font-display text-xl sm:text-3xl font-black uppercase tracking-wider text-rose-500"
                     style={{ textShadow: '0 2px 0 #000' }}
                   >
                     GAME OVER
                   </p>
-                  <p className="font-display text-lg sm:text-xl font-bold text-white">
+                  <p className="font-display text-base sm:text-xl font-bold text-white">
                     Puntos: <span className="text-[#00DCDC]">{gameRef.current?.score || 0} pts</span>
                   </p>
                 </div>
