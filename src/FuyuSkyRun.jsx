@@ -1365,8 +1365,21 @@ export default function FuyuSkyRun({
   }, []);
 
   return (
-    <div className="relative w-full select-none space-y-3">
-      <div className="relative rounded-2xl overflow-hidden border border-black/15 dark:border-white/15 bg-[#0F172A] shadow-2xl">
+    <div
+      className={
+        isFullscreen
+          ? 'relative w-full h-full flex items-center justify-center select-none'
+          : 'relative w-full select-none space-y-3'
+      }
+    >
+      <div
+        style={
+          isFullscreen
+            ? { width: 'min(100%, calc((100dvh - 2rem) * 16 / 9))', maxHeight: '100%' }
+            : undefined
+        }
+        className="relative w-full aspect-video rounded-2xl overflow-hidden border border-black/15 dark:border-white/15 bg-[#0F172A] shadow-2xl"
+      >
         <canvas
           ref={canvasRef}
           width={W}
@@ -1376,7 +1389,7 @@ export default function FuyuSkyRun({
             triggerAction();
           }}
           style={{ touchAction: 'none' }}
-          className="w-full aspect-video block cursor-pointer"
+          className="w-full h-full block cursor-pointer"
         />
 
         {/* Fullscreen button (opposite corner of mute) */}
