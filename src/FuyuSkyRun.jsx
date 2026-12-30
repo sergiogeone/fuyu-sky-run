@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { sfx } from './sfx';
 import { loadGameSprites } from './sprites';
+import { createCloudSprites, drawIllustratedBalloons } from './art';
 import welcomeBg from './assets/welcome_bg.webp';
 import gameoverFuyu from './assets/gameover_fuyu.webp';
 import pkg from '../package.json';
 
 const GAME_VERSION = `v${pkg.version}`;
 
-const W = 768;
+const BASE_W = 768;
 const H = 432;
 const GROUND_Y = 360;
 const FUYU_H = 46;
@@ -16,7 +17,7 @@ const FUYUR_H = 44;
 const FUYU_X = 96;
 const MAX_LIVES = 1;
 const BONE_ENERGY = 20; // 5 bones -> 100%
-const FLIGHT_DRAIN_PER_SEC = 9.0; // ~11s flight without extra bones
+const FLIGHT_DRAIN_PER_SEC = 5.8; // ~17.2s base flight (15-20s)
 const SKY_CAMERA_Y = 340; // Camera rises high into the clouds so ground disappears
 const SEASON_DURATION = 50; // ~50s per season
 const COMBO_DURATION = 2.0;
@@ -24,86 +25,56 @@ const COYOTE_TIME = 0.11;
 const JUMP_BUFFER_TIME = 0.13;
 const BEST_SCORE_KEY = 'fuyu_sky_run_v2_best_score';
 
-const BALLOON_COLORS = [
-  { main: '#EF4444', hi: '#FCA5A5', dx: -16, dy: -38 },
-  { main: '#FACC15', hi: '#FEF08A', dx: -4, dy: -46 },
-  { main: '#38BDF8', hi: '#BAE6FD', dx: 10, dy: -42 },
-  { main: '#F472B6', hi: '#FBCFE8', dx: 20, dy: -34 }
-];
-
-function drawPixelCloud(ctx, x, y, scale = 1, alpha = 0.8, storm = false) {
-  const s = scale;
+function drawIllustratedCloud(ctx, cloudSprites, cloud, storm = false) {
+  const list = storm ? cloudSprites?.storm : cloudSprites?.normal;
+  if (!list || list.length === 0) return;
+  const img = list[cloud.variant % list.length];
+  if (!img) return;
   ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = storm ? '#64748B' : '#FFFFFF';
-  ctx.fillRect(Math.round(x + 14 * s), Math.round(y), Math.round(46 * s), Math.round(14 * s));
-  ctx.fillRect(Math.round(x + 4 * s), Math.round(y + 8 * s), Math.round(68 * s), Math.round(16 * s));
-  ctx.fillRect(Math.round(x), Math.round(y + 14 * s), Math.round(78 * s), Math.round(12 * s));
-  ctx.fillStyle = storm ? 'rgba(51, 65, 85, 0.9)' : 'rgba(224, 242, 254, 0.85)';
-  ctx.fillRect(Math.round(x + 6 * s), Math.round(y + 22 * s), Math.round(66 * s), Math.round(4 * s));
+  ctx.globalAlpha = cloud.alpha;
+  ctx.drawImage(
+    img,
+    Math.round(cloud.x),
+    Math.round(cloud.y),
+    Math.round(img.width * cloud.scale),
+    Math.round(img.height * cloud.scale)
+  );
   ctx.restore();
 }
 
 function drawMudPuddle(ctx, x, y, w, h) {
   const rx = Math.round(x);
   const ry = Math.round(y);
-  ctx.fillStyle = '#451A03';
-  ctx.fillRect(rx + 4, ry + 2, w - 8, h);
-  ctx.fillStyle = '#78350F';
-  ctx.fillRect(rx, ry + 4, w, h - 4);
-  ctx.fillStyle = '#92400E';
-  ctx.fillRect(rx + 8, ry + 5, w - 16, 4);
-  ctx.fillStyle = '#D97706';
-  ctx.fillRect(rx + 14, ry + 6, 12, 2);
-  ctx.fillRect(rx + w - 24, ry + 7, 8, 2);
-}
-
-function drawPlaneWarning(ctx, y, now) {
-  const blink = Math.floor(now / 90) % 2 === 0;
-  const wy = Math.max(38, Math.min(H - 38, Math.round(y + 18)));
   ctx.save();
-  ctx.fillStyle = blink ? '#EF4444' : '#F97316';
-  ctx.fillRect(W - 32, wy - 12, 22, 24);
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(W - 32, wy - 12, 22, 24);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 16px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('!', W - 21, wy + 6);
+  ctx.fillStyle = '#451A03';
+  ctx.beginPath();
+  ctx.ellipse(rx + w / 2, ry + h / 2 + 2, w / 2, h / 2 + 1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#78350F';
+  ctx.beginPath();
+  ctx.ellipse(rx + w / 2, ry + h / 2 + 1, w / 2 - 3, h / 2 - 1, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#D97706';
+  ctx.beginPath();
+  ctx.ellipse(rx + w * 0.36, ry + h * 0.45, w * 0.14, 1.8, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
-function drawBalloons(ctx, anchorX, anchorY, animTime) {
-  BALLOON_COLORS.forEach((b, idx) => {
-    const sway = Math.sin(animTime * 4.2 + idx * 1.1) * 3.5;
-    const bob = Math.cos(animTime * 3.4 + idx * 0.9) * 2;
-    const bx = Math.round(anchorX + b.dx + sway);
-    const by = Math.round(anchorY + b.dy + bob);
-
-    // String from Fuyu's back to balloon knot
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(Math.round(anchorX), Math.round(anchorY));
-    ctx.quadraticCurveTo(
-      Math.round(anchorX + (b.dx + sway) * 0.45),
-      Math.round(anchorY + b.dy * 0.5),
-      bx,
-      by + 10
-    );
-    ctx.stroke();
-
-    // Pixel balloon body
-    ctx.fillStyle = b.main;
-    ctx.fillRect(bx - 6, by - 8, 12, 14);
-    ctx.fillRect(bx - 8, by - 6, 16, 10);
-    // Knot
-    ctx.fillRect(bx - 2, by + 6, 4, 3);
-    // Highlight
-    ctx.fillStyle = b.hi;
-    ctx.fillRect(bx - 5, by - 5, 3, 4);
-  });
+function drawPlaneWarning(ctx, y, now, curW) {
+  const blink = Math.floor(now / 90) % 2 === 0;
+  const wy = Math.max(46, Math.min(H - 46, Math.round(y + 18)));
+  ctx.save();
+  ctx.fillStyle = blink ? '#EF4444' : '#F97316';
+  ctx.fillRect(curW - 34, wy - 12, 22, 24);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(curW - 34, wy - 12, 22, 24);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('!', curW - 23, wy + 6);
+  ctx.restore();
 }
 
 const SEASONS = [
@@ -236,15 +207,25 @@ export default function FuyuSkyRun({
   restartSignal = 0,
   isFullscreen = false,
   onToggleFullscreen,
-  gameOverContent = null
+  gameOverContent = null,
+  scores = [],
+  onShowRanking = null
 }) {
+  const outerRef = useRef(null);
   const canvasRef = useRef(null);
   const onGameOverRef = useRef(onGameOver);
   onGameOverRef.current = onGameOver;
   const modalOpenRef = useRef(modalOpen);
   modalOpenRef.current = modalOpen;
+  const isFullscreenRef = useRef(isFullscreen);
+  isFullscreenRef.current = isFullscreen;
+
+  const [canvasW, setCanvasW] = useState(BASE_W);
+  const canvasWRef = useRef(BASE_W);
+  const [showRanking, setShowRanking] = useState(false);
 
   const spritesRef = useRef(null);
+  const cloudSpritesRef = useRef(null);
   const [spritesReady, setSpritesReady] = useState(false);
 
   const [uiState, setUiState] = useState('idle');
@@ -275,6 +256,7 @@ export default function FuyuSkyRun({
   }, [muted]);
 
   useEffect(() => {
+    cloudSpritesRef.current = createCloudSprites();
     let active = true;
     loadGameSprites().then((loaded) => {
       if (!active) return;
@@ -286,10 +268,43 @@ export default function FuyuSkyRun({
     };
   }, []);
 
+  useEffect(() => {
+    if (!isFullscreen) {
+      canvasWRef.current = BASE_W;
+      setCanvasW(BASE_W);
+      return;
+    }
+    const updateSize = () => {
+      const el = outerRef.current;
+      if (!el) return;
+      const vw = el.clientWidth || window.innerWidth;
+      const vh = el.clientHeight || window.innerHeight;
+      if (vw > 0 && vh > 0) {
+        const aspect = vw / vh;
+        const nextW =
+          aspect > 16 / 9
+            ? Math.min(1200, Math.max(BASE_W, Math.round(H * aspect)))
+            : BASE_W;
+        canvasWRef.current = nextW;
+        setCanvasW(nextW);
+      }
+    };
+    updateSize();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : null;
+    if (ro && outerRef.current) ro.observe(outerRef.current);
+    window.addEventListener('resize', updateSize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [isFullscreen]);
+
   const gameRef = useRef(null);
 
   const resetAndStart = useCallback(() => {
     sfx.stopFlightMusic();
+    setShowRanking(false);
+    const curW = canvasWRef.current;
     gameRef.current = {
       status: 'playing',
       elapsed: 0,
@@ -317,8 +332,8 @@ export default function FuyuSkyRun({
       bgScroll: 0,
       animTime: 0,
       frame: 0,
-      spawnTimer: 1.0,
-      boneTimer: 1.2,
+      spawnTimer: 2.5,
+      boneTimer: 1.0,
       fgCloudTimer: 0.35,
       lastSeasonIdx: 0,
       prevSeasonIdx: 0,
@@ -338,16 +353,26 @@ export default function FuyuSkyRun({
       mudPuddles: [],
       bones: [],
       fgClouds: [],
-      bgClouds: Array.from({ length: 6 }, (_, idx) => ({
-        x: idx * 165 + Math.random() * 60,
-        y: 36 + Math.random() * 220,
-        scale: 0.7 + Math.random() * 0.55,
-        speedMult: 0.22 + Math.random() * 0.18
+      bgCloudsFar: Array.from({ length: 5 }, (_, idx) => ({
+        x: idx * 230 + Math.random() * 80,
+        y: 22 + Math.random() * 140,
+        scale: 0.48 + Math.random() * 0.24,
+        speedMult: 0.14 + Math.random() * 0.08,
+        alpha: 0.46,
+        variant: idx % 4
+      })),
+      bgCloudsMid: Array.from({ length: 5 }, (_, idx) => ({
+        x: idx * 220 + 60 + Math.random() * 80,
+        y: 65 + Math.random() * 185,
+        scale: 0.72 + Math.random() * 0.32,
+        speedMult: 0.28 + Math.random() * 0.12,
+        alpha: 0.72,
+        variant: (idx + 1) % 4
       })),
       sparkles: [],
       popups: [],
       particles: Array.from({ length: 36 }, () => ({
-        x: Math.random() * W,
+        x: Math.random() * curW,
         y: Math.random() * (GROUND_Y - 20),
         vx: -25 - Math.random() * 40,
         vy: 16 + Math.random() * 24,
@@ -422,8 +447,10 @@ export default function FuyuSkyRun({
     const loop = (now) => {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
+      const W = canvasWRef.current;
 
       const sprites = spritesRef.current;
+      const cloudSprites = cloudSpritesRef.current;
       const g = gameRef.current;
 
       if (g && g.status === 'playing') {
@@ -605,13 +632,22 @@ export default function FuyuSkyRun({
           }
         }
 
-        // Sky clouds (background & foreground clouds passing in front of Fuyu/Fuyur)
+        // Sky clouds (far, mid, and foreground parallax layers)
         if (g.cameraY > 20) {
-          for (const bc of g.bgClouds) {
+          for (const bc of g.bgCloudsFar) {
             bc.x -= g.speed * bc.speedMult * dt;
-            if (bc.x < -120) {
-              bc.x = W + 40 + Math.random() * 80;
-              bc.y = 28 + Math.random() * 230;
+            if (bc.x < -220) {
+              bc.x = W + 40 + Math.random() * 100;
+              bc.y = 20 + Math.random() * 145;
+              bc.variant = Math.floor(Math.random() * 4);
+            }
+          }
+          for (const bc of g.bgCloudsMid) {
+            bc.x -= g.speed * bc.speedMult * dt;
+            if (bc.x < -240) {
+              bc.x = W + 40 + Math.random() * 100;
+              bc.y = 58 + Math.random() * 190;
+              bc.variant = Math.floor(Math.random() * 4);
             }
           }
         }
@@ -620,18 +656,19 @@ export default function FuyuSkyRun({
           if (g.fgCloudTimer <= 0) {
             g.fgClouds.push({
               x: W + 60,
-              y: 26 + Math.random() * (H - 120),
-              scale: 0.9 + Math.random() * 0.85,
-              speedMult: 1.28 + Math.random() * 0.35,
-              alpha: 0.44 + Math.random() * 0.16
+              y: 22 + Math.random() * (H - 120),
+              scale: 0.85 + Math.random() * 0.55,
+              speedMult: 1.24 + Math.random() * 0.32,
+              alpha: 0.42 + Math.random() * 0.16,
+              variant: Math.floor(Math.random() * 4)
             });
-            g.fgCloudTimer = 0.65 + Math.random() * 0.85;
+            g.fgCloudTimer = 0.7 + Math.random() * 0.85;
           }
         }
         for (let i = g.fgClouds.length - 1; i >= 0; i--) {
           const fc = g.fgClouds[i];
           fc.x -= g.speed * fc.speedMult * dt;
-          if (fc.x < -180) {
+          if (fc.x < -260) {
             g.fgClouds.splice(i, 1);
           }
         }
@@ -670,7 +707,10 @@ export default function FuyuSkyRun({
               timer: 0.65,
               seasonId: season.id
             });
-            g.spawnTimer = Math.max(0.65, (1.28 - g.elapsed * 0.0018 + Math.random() * 0.45) * densityMult);
+            // Plane frequency escalates smoothly toward the end of Fuyu flight
+            const flightProgress = Math.max(0, Math.min(1, 1 - g.energy / 100));
+            const baseFlightInterval = 1.42 - flightProgress * 0.72;
+            g.spawnTimer = Math.max(0.58, (baseFlightInterval + Math.random() * 0.35) * densityMult);
           } else if (!g.isParachuting && g.cameraY < 20) {
             if (season.id === 'summer' && Math.random() < 0.34) {
               g.mudPuddles.push({
@@ -698,7 +738,8 @@ export default function FuyuSkyRun({
                 grazed: false,
                 nearMissed: false
               });
-              g.spawnTimer = Math.max(0.75, (1.42 - g.elapsed * 0.002 + Math.random() * 0.5) * densityMult);
+              const baseGroundInterval = Math.max(0.75, (1.42 - g.elapsed * 0.002 + Math.random() * 0.5) * densityMult);
+              g.spawnTimer = g.elapsed < 5.0 ? Math.max(baseGroundInterval, 2.0) : baseGroundInterval;
             }
           }
         }
@@ -1084,13 +1125,18 @@ export default function FuyuSkyRun({
         ctx.fillRect(W * 0.48, 0, W * 0.52, H);
       }
 
-      // High-altitude background clouds (storm clouds in autumn)
+      // High-altitude background clouds (illustrated parallax layers; storm clouds in autumn)
       const isStorm = season.id === 'autumn';
-      if (active && camY > 25) {
+      if (active && camY > 25 && cloudSprites) {
         const skyAlpha = Math.min(1, (camY - 25) / 120);
-        for (const bc of active.bgClouds) {
-          if (bc.y < camY + 60) {
-            drawPixelCloud(ctx, bc.x, bc.y, bc.scale, 0.52 * skyAlpha, isStorm);
+        for (const bc of active.bgCloudsFar) {
+          if (bc.y < camY + 80) {
+            drawIllustratedCloud(ctx, cloudSprites, { ...bc, alpha: bc.alpha * skyAlpha }, isStorm);
+          }
+        }
+        for (const bc of active.bgCloudsMid) {
+          if (bc.y < camY + 80) {
+            drawIllustratedCloud(ctx, cloudSprites, { ...bc, alpha: bc.alpha * skyAlpha }, isStorm);
           }
         }
       }
@@ -1184,7 +1230,7 @@ export default function FuyuSkyRun({
         }
         // Plane entry warnings
         for (const pwObj of active.planeWarnings) {
-          drawPlaneWarning(ctx, pwObj.y, now);
+          drawPlaneWarning(ctx, pwObj.y, now, W);
         }
       }
 
@@ -1206,8 +1252,8 @@ export default function FuyuSkyRun({
           } else if (active?.isParachuting && (sprites.fuyuJump || sprites.fuyuRun.length > 0)) {
             const fuyuSprite = sprites.fuyuJump || sprites.fuyuRun[0];
             const swayX = Math.sin(active.animTime * 4.0) * 4;
-            const swayRot = Math.sin(active.animTime * 3.2) * 0.08;
-            drawBalloons(ctx, FUYU_X + 24 + swayX, Math.round(fy) + 18, active.animTime);
+            const swayRot = Math.sin(active.animTime * 3.2) * 0.1;
+            drawIllustratedBalloons(ctx, FUYU_X + 24 + swayX, Math.round(fy) + 18, active.animTime);
             ctx.save();
             ctx.translate(FUYU_X + swayX + fuyuSprite.width / 2, fy + fuyuSprite.height / 2);
             ctx.rotate(swayRot);
@@ -1231,10 +1277,10 @@ export default function FuyuSkyRun({
         }
       }
 
-      // Foreground clouds passing in front of Fuyu / Fuyur
-      if (active && active.fgClouds.length > 0) {
+      // Foreground illustrated clouds passing in front of Fuyu / Fuyur
+      if (active && active.fgClouds.length > 0 && cloudSprites) {
         for (const fc of active.fgClouds) {
-          drawPixelCloud(ctx, fc.x, fc.y, fc.scale, fc.alpha, isStorm);
+          drawIllustratedCloud(ctx, cloudSprites, fc, isStorm);
         }
       }
 
@@ -1255,75 +1301,78 @@ export default function FuyuSkyRun({
         ctx.textAlign = 'left';
       }
 
-      // HUD
+      // HUD (safe corner margins)
+      const hudPadX = isFullscreenRef.current ? 24 : 16;
+      const hudPadY = isFullscreenRef.current ? 14 : 12;
+
       const lives = active ? active.lives : MAX_LIVES;
       for (let l = 0; l < MAX_LIVES; l++) {
-        drawHeart(ctx, 16 + l * 22, 14, l < lives);
+        drawHeart(ctx, hudPadX + l * 22, hudPadY + 2, l < lives);
       }
 
       // Energy bar
       const energy = active ? active.energy : 0;
       const isFlying = active ? active.isFlying : false;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
-      ctx.fillRect(42, 14, 136, 14);
+      ctx.fillRect(hudPadX + 26, hudPadY + 2, 136, 14);
       ctx.fillStyle = '#1E293B';
-      ctx.fillRect(44, 16, 132, 10);
+      ctx.fillRect(hudPadX + 28, hudPadY + 4, 132, 10);
       const barW = Math.round((energy / 100) * 132);
       ctx.fillStyle = isFlying ? '#38BDF8' : '#FACC15';
-      ctx.fillRect(44, 16, barW, 10);
+      ctx.fillRect(hudPadX + 28, hudPadY + 4, barW, 10);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 11px monospace';
-      ctx.fillText(isFlying ? 'FUYUR!' : 'ENERGÍA', 186, 25);
+      ctx.fillText(isFlying ? 'FUYUR!' : 'ENERGÍA', hudPadX + 170, hudPadY + 13);
 
       // Combo HUD (x2, x3, x4 + 2s timer bar)
       if (active && active.comboMult > 1 && active.comboTimer > 0) {
         const comboColor =
           active.comboMult >= 4 ? '#F472B6' : active.comboMult === 3 ? '#38BDF8' : '#FACC15';
         ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-        ctx.fillRect(42, 32, 136, 12);
+        ctx.fillRect(hudPadX + 26, hudPadY + 20, 136, 12);
         ctx.fillStyle = '#1E293B';
-        ctx.fillRect(44, 34, 132, 8);
+        ctx.fillRect(hudPadX + 28, hudPadY + 22, 132, 8);
         const comboW = Math.round((active.comboTimer / COMBO_DURATION) * 132);
         ctx.fillStyle = comboColor;
-        ctx.fillRect(44, 34, comboW, 8);
+        ctx.fillRect(hudPadX + 28, hudPadY + 22, comboW, 8);
         ctx.fillStyle = comboColor;
         ctx.font = 'bold 11px monospace';
-        ctx.fillText(`COMBO x${active.comboMult}`, 186, 42);
+        ctx.fillText(`COMBO x${active.comboMult}`, hudPadX + 170, hudPadY + 30);
       }
 
       // Score points & season pill
       const pts = active ? active.score : 0;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
-      ctx.fillRect(W - 226, 12, 210, 24);
+      ctx.fillRect(W - hudPadX - 210, hudPadY, 210, 24);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 12px monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(`${season.emoji} ${season.name.toUpperCase()} · ${pts} PTS`, W - 24, 28);
+      ctx.fillText(`${season.emoji} ${season.name.toUpperCase()} · ${pts} PTS`, W - hudPadX - 8, hudPadY + 16);
       ctx.textAlign = 'left';
 
       // Autumn wind warning / gust indicator & Winter flight current indicator
       if (active && (active.windWarningTimer > 0 || active.windActiveTimer > 0)) {
         ctx.fillStyle = active.windWarningTimer > 0 ? 'rgba(234, 88, 12, 0.85)' : 'rgba(194, 65, 12, 0.82)';
-        ctx.fillRect(W - 226, 40, 210, 20);
+        ctx.fillRect(W - hudPadX - 210, hudPadY + 28, 210, 20);
         ctx.fillStyle = '#FEF08A';
         ctx.font = 'bold 11px monospace';
         ctx.textAlign = 'right';
         ctx.fillText(
           active.windWarningTimer > 0 ? '💨 ¡VIENTO INMINENTE!' : '💨 VIENTO EN CONTRA',
-          W - 24,
-          54
+          W - hudPadX - 8,
+          hudPadY + 42
         );
         ctx.textAlign = 'left';
       } else if (active && active.isFlying && season.id === 'winter') {
         ctx.fillStyle = 'rgba(30, 58, 138, 0.82)';
-        ctx.fillRect(W - 226, 40, 210, 20);
+        ctx.fillRect(W - hudPadX - 210, hudPadY + 28, 210, 20);
         ctx.fillStyle = '#BAE6FD';
         ctx.font = 'bold 11px monospace';
         ctx.textAlign = 'right';
         ctx.fillText(
           active.winterCurrentDir < 0 ? '❄️ CORRIENTE ARRIBA ↑' : '❄️ CORRIENTE ABAJO ↓',
-          W - 24,
-          54
+          W - hudPadX - 8,
+          hudPadY + 42
         );
         ctx.textAlign = 'left';
       }
@@ -1364,33 +1413,38 @@ export default function FuyuSkyRun({
     };
   }, []);
 
+  const handleOpenRanking = (e) => {
+    e?.stopPropagation?.();
+    if (scores && scores.length > 0) {
+      setShowRanking(true);
+    } else if (onShowRanking) {
+      onShowRanking();
+    } else {
+      setShowRanking(true);
+    }
+  };
+
   return (
     <div
-      style={isFullscreen ? { containerType: 'size' } : undefined}
+      ref={outerRef}
       className={
         isFullscreen
-          ? 'relative w-full h-full flex items-center justify-center select-none overflow-hidden'
+          ? 'relative w-full h-full flex items-center justify-center bg-[#081020] select-none overflow-hidden'
           : 'relative w-full select-none space-y-3'
       }
     >
       <div
-        style={
-          isFullscreen
-            ? {
-                width: 'min(100cqw, calc(100cqh * 16 / 9))',
-                height: 'min(100cqh, calc(100cqw * 9 / 16))'
-              }
-            : undefined
-        }
         className={
           isFullscreen
-            ? 'relative rounded-2xl overflow-hidden border border-white/15 bg-[#0F172A] shadow-2xl'
+            ? canvasW > BASE_W
+              ? 'relative w-full h-full overflow-hidden bg-[#0F172A]'
+              : 'relative w-full max-h-full aspect-video overflow-hidden bg-[#0F172A]'
             : 'relative w-full aspect-video rounded-2xl overflow-hidden border border-black/15 dark:border-white/15 bg-[#0F172A] shadow-2xl'
         }
       >
         <canvas
           ref={canvasRef}
-          width={W}
+          width={canvasW}
           height={H}
           onPointerDown={(e) => {
             e.preventDefault();
@@ -1409,6 +1463,14 @@ export default function FuyuSkyRun({
               e.stopPropagation();
               onToggleFullscreen();
             }}
+            style={
+              isFullscreen
+                ? {
+                    bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+                    left: 'max(0.75rem, env(safe-area-inset-left))'
+                  }
+                : undefined
+            }
             title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
             aria-label={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
             className="absolute bottom-3 left-3 z-20 p-2 rounded-lg bg-black/60 hover:bg-black/80 text-white border border-white/15 transition cursor-pointer"
@@ -1426,17 +1488,25 @@ export default function FuyuSkyRun({
             sfx.unlock();
             setMuted((m) => !m);
           }}
+          style={
+            isFullscreen
+              ? {
+                  bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+                  right: 'max(0.75rem, env(safe-area-inset-right))'
+                }
+              : undefined
+          }
           title={muted ? 'Activar sonido' : 'Silenciar sonido'}
           className="absolute bottom-3 right-3 z-20 p-2 rounded-lg bg-black/60 hover:bg-black/80 text-white border border-white/15 transition cursor-pointer"
         >
           {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
         </button>
 
-        {/* Welcome Screen */}
-        {uiState === 'idle' && (
+        {/* Self-contained Welcome Screen (title, play, ranking, controls) */}
+        {uiState === 'idle' && !showRanking && (
           <div
             onClick={triggerAction}
-            className="absolute inset-0 z-10 flex flex-col items-center justify-end p-4 sm:p-6 text-center cursor-pointer overflow-hidden"
+            className="absolute inset-0 z-10 flex flex-col items-center justify-end p-3 sm:p-5 text-center cursor-pointer overflow-hidden"
           >
             <img
               src={welcomeBg}
@@ -1446,25 +1516,44 @@ export default function FuyuSkyRun({
             <span className="absolute top-3 right-3 z-10 font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-black/60 text-white/90 border border-white/15">
               {GAME_VERSION}
             </span>
-            <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#081020]/75 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#081020]/90 via-[#081020]/25 to-transparent" />
 
-            <div className="relative z-10 pb-1 sm:pb-2">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  triggerAction();
-                }}
-                className="font-mono text-xs sm:text-sm font-bold uppercase tracking-wider bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-6 py-2.5 rounded-full shadow-xl border-2 border-white/80 transition cursor-pointer"
+            <div className="relative z-10 flex flex-col items-center gap-2 pb-1 max-w-lg">
+              <h2
+                className="font-display text-xl sm:text-3xl font-black tracking-tight text-white leading-none"
+                style={{ textShadow: '0 2px 10px rgba(0,0,0,0.85)' }}
               >
-                {spritesReady ? 'Empezar partida' : 'Cargando...'}
-              </button>
+                FUYU&apos;S SKY RUN
+              </h2>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerAction();
+                  }}
+                  className="font-mono text-xs sm:text-sm font-bold uppercase tracking-wider bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-5 py-2 rounded-full shadow-xl border-2 border-white/80 transition cursor-pointer"
+                >
+                  {spritesReady ? 'Empezar partida' : 'Cargando...'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenRanking}
+                  className="inline-flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider bg-black/65 hover:bg-black/85 text-amber-300 px-4 py-2 rounded-full border border-white/25 transition cursor-pointer"
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  Ver ranking
+                </button>
+              </div>
+              <p className="text-[11px] font-mono text-zinc-200 bg-black/50 px-3 py-1 rounded-full border border-white/10">
+                ESPACIO / ↑ / Tocar pantalla: Saltar y aletear
+              </p>
             </div>
           </div>
         )}
 
-        {/* Game Over Screen */}
-        {uiState === 'gameover' && !modalOpen && (
+        {/* Landscape Game Over Screen (fits horizontally without scroll or clipping) */}
+        {uiState === 'gameover' && !modalOpen && !showRanking && (
           <div
             onClick={(e) => {
               if (e.target.closest('button, input, textarea, select, a, form')) return;
@@ -1472,19 +1561,19 @@ export default function FuyuSkyRun({
                 resetAndStart();
               }
             }}
-            className="absolute inset-0 z-10 bg-[#090F1E]/95 flex items-center justify-center p-3 sm:p-5 overflow-y-auto cursor-pointer"
+            className="absolute inset-0 z-10 bg-[#090F1E]/95 flex items-center justify-center px-4 py-3 overflow-hidden cursor-pointer"
           >
-            <div className="w-full max-w-xl flex flex-row items-center gap-3.5 sm:gap-6">
-              <div className="shrink-0 flex flex-col items-center space-y-1.5">
-                <div className="relative w-24 h-24 sm:w-36 sm:h-36 rounded-xl overflow-hidden border-2 border-rose-500/75 shadow-2xl">
+            <div className="w-full max-w-2xl flex flex-row items-center gap-3 sm:gap-5">
+              <div className="shrink-0 flex flex-col items-center">
+                <div className="relative w-20 h-20 sm:w-28 sm:h-28 rounded-xl overflow-hidden border-2 border-rose-500/75 shadow-2xl">
                   <img
                     src={gameoverFuyu}
                     alt="Fuyu derrotado"
                     className="w-full h-full object-cover"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent pt-5 pb-1.5 px-2 text-center">
+                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent pt-4 pb-1 px-1.5 text-center">
                     <p
-                      className="font-display text-xs sm:text-base font-black uppercase tracking-wider text-rose-500 leading-none"
+                      className="font-display text-[11px] sm:text-sm font-black uppercase tracking-wider text-rose-500 leading-none"
                       style={{ textShadow: '0 2px 0 #000' }}
                     >
                       GAME OVER
@@ -1493,65 +1582,142 @@ export default function FuyuSkyRun({
                 </div>
               </div>
 
-              <div className="flex-1 min-w-0 text-left space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
-                    <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                      Esta partida
+              <div className="flex-1 min-w-0 text-left space-y-1.5">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                  <div className="rounded-lg bg-white/5 border border-white/10 px-2 py-1">
+                    <p className="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                      Puntos
                     </p>
-                    <p className="font-display text-base sm:text-xl font-bold text-[#00DCDC] leading-tight">
-                      {gameOverSummary.score} pts
+                    <p className="font-display text-sm sm:text-lg font-bold text-[#00DCDC] leading-tight">
+                      {gameOverSummary.score}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
-                    <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                  <div className="rounded-lg bg-white/5 border border-white/10 px-2 py-1">
+                    <p className="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-zinc-400">
                       Mejor marca
                     </p>
-                    <p className="font-display text-base sm:text-xl font-bold text-amber-300 leading-tight">
-                      {gameOverSummary.bestScore} pts
+                    <p className="font-display text-sm sm:text-lg font-bold text-amber-300 leading-tight">
+                      {gameOverSummary.bestScore}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-white/5 border border-white/10 px-2 py-1">
+                    <p className="text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                      Estación
+                    </p>
+                    <p className="font-mono text-xs sm:text-sm font-bold text-white leading-tight truncate">
+                      {gameOverSummary.seasonEmoji} {gameOverSummary.seasonName}
                     </p>
                   </div>
                 </div>
 
-                <p
-                  className={`text-xs font-mono font-bold ${
-                    gameOverSummary.isNewRecord
-                      ? 'text-emerald-300'
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono">
+                  <span
+                    className={`font-bold ${
+                      gameOverSummary.isNewRecord
+                        ? 'text-emerald-300'
+                        : gameOverSummary.score === gameOverSummary.prevBest && gameOverSummary.score > 0
+                          ? 'text-amber-300'
+                          : 'text-zinc-300'
+                    }`}
+                  >
+                    {gameOverSummary.isNewRecord
+                      ? gameOverSummary.prevBest > 0
+                        ? `¡Nuevo récord! +${gameOverSummary.diff} pts`
+                        : `¡Primera marca personal!`
                       : gameOverSummary.score === gameOverSummary.prevBest && gameOverSummary.score > 0
-                        ? 'text-amber-300'
-                        : 'text-zinc-300'
-                  }`}
-                >
-                  {gameOverSummary.isNewRecord
-                    ? gameOverSummary.prevBest > 0
-                      ? `¡Nuevo récord! Superaste tu marca por +${gameOverSummary.diff} pts`
-                      : `¡Primera marca personal! (${gameOverSummary.score} pts)`
-                    : gameOverSummary.score === gameOverSummary.prevBest && gameOverSummary.score > 0
-                      ? '¡Empataste tu mejor marca!'
-                      : gameOverSummary.prevBest > 0
-                        ? `Te faltaron ${gameOverSummary.diff} pts para el récord`
-                        : '¡Recoge huesos para estrenar marca!'}
-                </p>
+                        ? '¡Empataste tu récord!'
+                        : gameOverSummary.prevBest > 0
+                          ? `Faltaron ${gameOverSummary.diff} pts para el récord`
+                          : '¡Recoge huesos para estrenar marca!'}
+                  </span>
+                  <span className="text-zinc-400">
+                    Vueltas: {gameOverSummary.cycles} · {GAME_VERSION}
+                  </span>
+                </div>
 
-                <p className="text-[11px] font-mono text-zinc-300">
-                  Estación: <span className="font-bold text-white">{gameOverSummary.seasonEmoji} {gameOverSummary.seasonName}</span> · Vueltas: <span className="font-bold text-white">{gameOverSummary.cycles}</span> · <span className="text-zinc-400">{GAME_VERSION}</span>
-                </p>
-
-                {gameOverContent ? (
-                  gameOverContent
-                ) : (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={resetAndStart}
-                    className="font-mono text-xs font-bold bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-5 py-2 rounded-full transition cursor-pointer"
+                    className="font-mono text-xs font-bold bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-4 py-1.5 rounded-full transition cursor-pointer"
                   >
-                    Jugar de nuevo
+                    Volver a jugar
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenRanking}
+                    className="inline-flex items-center gap-1.5 font-mono text-xs font-bold border border-white/25 text-amber-300 hover:bg-white/10 px-3.5 py-1.5 rounded-full transition cursor-pointer"
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    Ver ranking
+                  </button>
+                </div>
+
+                {gameOverContent && (
+                  <div className="pt-0.5 text-xs">{gameOverContent}</div>
                 )}
 
-                <p className="text-[11px] font-mono text-zinc-400">
+                <p className="text-[10px] font-mono text-zinc-400">
                   Toca en cualquier parte o pulsa ESPACIO para reintentar
                 </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* In-game Ranking Overlay */}
+        {showRanking && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute inset-0 z-30 bg-[#090F1E]/95 flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#0F172A] p-4 space-y-3 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <h3 className="font-display font-bold text-sm sm:text-base text-white flex items-center gap-2">
+                  <Trophy className="w-4 h-4 text-amber-400" />
+                  Ranking Top 10
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowRanking(false)}
+                  className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                  aria-label="Cerrar ranking"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {scores && scores.length > 0 ? (
+                <ol className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                  {scores.slice(0, 10).map((row, idx) => (
+                    <li
+                      key={row.id || idx}
+                      className="flex items-center justify-between text-xs font-mono px-2.5 py-1.5 rounded-lg bg-white/5 text-zinc-200"
+                    >
+                      <span className="truncate">
+                        <span className="text-amber-300 font-bold mr-2">#{idx + 1}</span>
+                        {row.playerName || 'Jugador'}
+                      </span>
+                      <span className="text-[#00DCDC] font-bold shrink-0 ml-2">
+                        {Math.round(Number(row.score) || 0)} pts
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-xs font-mono text-zinc-400 py-4 text-center">
+                  Todavía no hay puntuaciones registradas en el ranking.
+                </p>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowRanking(false)}
+                  className="font-mono text-xs font-bold bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-4 py-1.5 rounded-full transition cursor-pointer"
+                >
+                  Cerrar
+                </button>
               </div>
             </div>
           </div>
