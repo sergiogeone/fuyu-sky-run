@@ -1,6 +1,6 @@
 {
   "name": "fuyu-sky-run",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Fuyu's Sky Run — 16-bit SNES/GBA endless runner web game starring Fuyu & Fuyur",
   "type": "module",
   "main": "src/index.js",

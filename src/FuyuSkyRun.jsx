@@ -4,6 +4,9 @@ import { sfx } from './sfx';
 import { loadGameSprites } from './sprites';
 import welcomeBg from './assets/welcome_bg.webp';
 import gameoverFuyu from './assets/gameover_fuyu.webp';
+import pkg from '../package.json';
+
+const GAME_VERSION = `v${pkg.version}`;
 
 const W = 768;
 const H = 432;
@@ -1344,6 +1347,13 @@ export default function FuyuSkyRun({
         ctx.textAlign = 'left';
       }
 
+      // Version indicator
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(GAME_VERSION, W / 2, H - 8);
+      ctx.textAlign = 'left';
+
       rafId = requestAnimationFrame(loop);
     };
 
@@ -1412,6 +1422,9 @@ export default function FuyuSkyRun({
               alt="Fuyu's Sky Run"
               className="absolute inset-0 w-full h-full object-cover"
             />
+            <span className="absolute top-3 right-3 z-10 font-mono text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-black/60 text-white/90 border border-white/15">
+              {GAME_VERSION}
+            </span>
             <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#081020]/75 to-transparent" />
 
             <div className="relative z-10 pb-1 sm:pb-2">
@@ -1500,7 +1513,7 @@ export default function FuyuSkyRun({
                 </p>
 
                 <p className="text-[11px] font-mono text-zinc-300">
-                  Estación: <span className="font-bold text-white">{gameOverSummary.seasonEmoji} {gameOverSummary.seasonName}</span> · Vueltas completas: <span className="font-bold text-white">{gameOverSummary.cycles}</span>
+                  Estación: <span className="font-bold text-white">{gameOverSummary.seasonEmoji} {gameOverSummary.seasonName}</span> · Vueltas: <span className="font-bold text-white">{gameOverSummary.cycles}</span> · <span className="text-zinc-400">{GAME_VERSION}</span>
                 </p>
 
                 {gameOverContent ? (
