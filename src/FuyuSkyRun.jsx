@@ -1366,19 +1366,27 @@ export default function FuyuSkyRun({
 
   return (
     <div
+      style={isFullscreen ? { containerType: 'size' } : undefined}
       className={
         isFullscreen
-          ? 'relative w-full h-full flex items-center justify-center select-none'
+          ? 'relative w-full h-full flex items-center justify-center select-none overflow-hidden'
           : 'relative w-full select-none space-y-3'
       }
     >
       <div
         style={
           isFullscreen
-            ? { width: 'min(100%, calc((100dvh - 2rem) * 16 / 9))', maxHeight: '100%' }
+            ? {
+                width: 'min(100cqw, calc(100cqh * 16 / 9))',
+                height: 'min(100cqh, calc(100cqw * 9 / 16))'
+              }
             : undefined
         }
-        className="relative w-full aspect-video rounded-2xl overflow-hidden border border-black/15 dark:border-white/15 bg-[#0F172A] shadow-2xl"
+        className={
+          isFullscreen
+            ? 'relative rounded-2xl overflow-hidden border border-white/15 bg-[#0F172A] shadow-2xl'
+            : 'relative w-full aspect-video rounded-2xl overflow-hidden border border-black/15 dark:border-white/15 bg-[#0F172A] shadow-2xl'
+        }
       >
         <canvas
           ref={canvasRef}
