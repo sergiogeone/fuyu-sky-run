@@ -181,10 +181,17 @@ export const sfx = {
     if (muted) return;
     playTone(420, 0.08, 'triangle', 0.09, 680);
   },
-  bone(muted) {
+  bone(muted, comboMult = 1) {
     if (muted) return;
-    playTone(587, 0.07, 'square', 0.06);
-    playTone(880, 0.11, 'square', 0.06, null, 0.06);
+    const pitchSteps = [1, 1.122, 1.26, 1.414];
+    const mult = pitchSteps[Math.min(pitchSteps.length - 1, Math.max(0, comboMult - 1))];
+    playTone(Math.round(587 * mult), 0.07, 'square', 0.06);
+    playTone(Math.round(880 * mult), 0.11, 'square', 0.06, null, 0.06);
+  },
+  nearMiss(muted) {
+    if (muted) return;
+    playTone(740, 0.05, 'triangle', 0.06, 988, 0);
+    playTone(1046, 0.08, 'triangle', 0.05, null, 0.05);
   },
   takeoff(muted) {
     if (muted) return;

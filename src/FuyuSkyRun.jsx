@@ -15,6 +15,10 @@ const MAX_LIVES = 1;
 const BONE_ENERGY = 20; // 5 bones -> 100%
 const FLIGHT_DRAIN_PER_SEC = 9.0; // ~11s flight without extra bones
 const SKY_CAMERA_Y = 340; // Camera rises high into the clouds so ground disappears
+const COMBO_DURATION = 2.0;
+const COYOTE_TIME = 0.11;
+const JUMP_BUFFER_TIME = 0.13;
+const BEST_SCORE_KEY = 'fuyu_sky_run_v2_best_score';
 
 const BALLOON_COLORS = [
   { main: '#EF4444', hi: '#FCA5A5', dx: -16, dy: -38 },
@@ -210,6 +214,16 @@ export default function FuyuSkyRun({
   const [spritesReady, setSpritesReady] = useState(false);
 
   const [uiState, setUiState] = useState('idle');
+  const [gameOverSummary, setGameOverSummary] = useState(() => {
+    let savedBest = 0;
+    try {
+      savedBest = Number(localStorage.getItem(BEST_SCORE_KEY)) || 0;
+    } catch {
+      savedBest = 0;
+    }
+    return { score: 0, bestScore: savedBest, prevBest: savedBest, isNewRecord: false, diff: 0 };
+  });
+  const gameOverAtRef = useRef(0);
   const [muted, setMuted] = useState(false);
   const mutedRef = useRef(false);
   useEffect(() => {
@@ -239,6 +253,11 @@ export default function FuyuSkyRun({
       score: 0,
       lives: MAX_LIVES,
       energy: 0,
+      boneStreak: 0,
+      comboMult: 1,
+      comboTimer: 0,
+      coyoteTimer: 0,
+      jumpBufferTimer: 0,
       isFlying: false,
       isParachuting: false,
       cameraY: 0,
@@ -296,6 +315,12 @@ export default function FuyuSkyRun({
       resetAndStart();
       return;
     }
+    if (g.status === 'gameover') {
+      if (performance.now() - gameOverAtRef.current > 180) {
+        resetAndStart();
+      }
+      return;
+    }
     if (g.status !== 'playing') {
       return;
     }
@@ -303,10 +328,16 @@ export default function FuyuSkyRun({
       g.fuyuVy = -295;
       g.flapTimer = 0.16;
       sfx.flap(mutedRef.current);
-    } else if (g.onGround) {
-      g.fuyuVy = -605;
-      g.onGround = false;
-      sfx.jump(mutedRef.current);
+    } else if (!g.isParachuting) {
+      if (g.onGround || g.coyoteTimer > 0) {
+        g.fuyuVy = -605;
+        g.onGround = false;
+        g.coyoteTimer = 0;
+        g.jumpBufferTimer = 0;
+        sfx.jump(mutedRef.current);
+      } else {
+        g.jumpBufferTimer = JUMP_BUFFER_TIME;
+      }
     }
   }, [resetAndStart]);
 
@@ -315,7 +346,7 @@ export default function FuyuSkyRun({
       if (modalOpenRef.current) return;
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW' || (e.code === 'Enter' && gameRef.current?.status === 'gameover')) {
         e.preventDefault();
         triggerAction();
       }
@@ -354,6 +385,14 @@ export default function FuyuSkyRun({
         if (g.flapTimer > 0) g.flapTimer = Math.max(0, g.flapTimer - dt);
         if (g.transformTimer > 0) g.transformTimer = Math.max(0, g.transformTimer - dt);
         if (g.seasonBannerTimer > 0) g.seasonBannerTimer = Math.max(0, g.seasonBannerTimer - dt);
+        if (g.jumpBufferTimer > 0) g.jumpBufferTimer = Math.max(0, g.jumpBufferTimer - dt);
+        if (g.comboTimer > 0) {
+          g.comboTimer = Math.max(0, g.comboTimer - dt);
+          if (g.comboTimer <= 0) {
+            g.boneStreak = 0;
+            g.comboMult = 1;
+          }
+        }
 
         const seasonIdx = Math.floor(g.elapsed / 60) % SEASONS.length;
         if (seasonIdx !== g.lastSeasonIdx) {
@@ -364,6 +403,7 @@ export default function FuyuSkyRun({
 
         // Physics & vertical camera
         if (g.isFlying) {
+          g.coyoteTimer = 0;
           g.cameraY = Math.min(SKY_CAMERA_Y, g.cameraY + 310 * dt);
           g.energy = Math.max(0, g.energy - FLIGHT_DRAIN_PER_SEC * dt);
           g.fuyuVy += 740 * dt;
@@ -389,6 +429,7 @@ export default function FuyuSkyRun({
             sfx.stopFlightMusic();
           }
         } else if (g.isParachuting) {
+          g.coyoteTimer = 0;
           g.cameraY = Math.max(0, g.cameraY - 125 * dt);
           // Gentle slow descent with colorful balloons
           g.fuyuVy = Math.min(78, g.fuyuVy + 160 * dt);
@@ -404,6 +445,7 @@ export default function FuyuSkyRun({
             g.fuyuY = floorY;
             g.fuyuVy = 0;
             g.onGround = true;
+            g.coyoteTimer = COYOTE_TIME;
             g.isParachuting = false;
             for (let s = 0; s < 10; s++) {
               const ang = (Math.PI * 2 * s) / 10;
@@ -417,13 +459,27 @@ export default function FuyuSkyRun({
             }
           }
         } else {
+          if (g.onGround) {
+            g.coyoteTimer = COYOTE_TIME;
+          } else {
+            g.coyoteTimer = Math.max(0, g.coyoteTimer - dt);
+          }
           g.cameraY = Math.max(0, g.cameraY - 300 * dt);
           g.fuyuVy += 1740 * dt;
           g.fuyuY += g.fuyuVy * dt;
           if (g.fuyuY >= GROUND_Y - FUYU_H) {
             g.fuyuY = GROUND_Y - FUYU_H;
-            g.fuyuVy = 0;
-            g.onGround = true;
+            if (g.jumpBufferTimer > 0) {
+              g.fuyuVy = -605;
+              g.onGround = false;
+              g.coyoteTimer = 0;
+              g.jumpBufferTimer = 0;
+              sfx.jump(mutedRef.current);
+            } else {
+              g.fuyuVy = 0;
+              g.onGround = true;
+              g.coyoteTimer = COYOTE_TIME;
+            }
           }
         }
 
@@ -445,9 +501,9 @@ export default function FuyuSkyRun({
               y: 26 + Math.random() * (H - 120),
               scale: 0.9 + Math.random() * 0.85,
               speedMult: 1.28 + Math.random() * 0.35,
-              alpha: 0.62 + Math.random() * 0.22
+              alpha: 0.44 + Math.random() * 0.16
             });
-            g.fgCloudTimer = 0.55 + Math.random() * 0.8;
+            g.fgCloudTimer = 0.65 + Math.random() * 0.85;
           }
         }
         for (let i = g.fgClouds.length - 1; i >= 0; i--) {
@@ -473,7 +529,9 @@ export default function FuyuSkyRun({
               y: planeY,
               w: pw,
               h: ph,
-              speedMult: 1.18
+              speedMult: 1.18,
+              grazed: false,
+              nearMissed: false
             });
             g.spawnTimer = Math.max(0.7, 1.3 - g.elapsed * 0.002 + Math.random() * 0.5);
           } else if (!g.isParachuting && g.cameraY < 20) {
@@ -489,7 +547,9 @@ export default function FuyuSkyRun({
               y: GROUND_Y - oh,
               w: ow,
               h: oh,
-              speedMult: isHedge ? 1 : 1.08
+              speedMult: isHedge ? 1 : 1.08,
+              grazed: false,
+              nearMissed: false
             });
             g.spawnTimer = Math.max(0.8, 1.45 - g.elapsed * 0.0025 + Math.random() * 0.55);
           }
@@ -510,7 +570,8 @@ export default function FuyuSkyRun({
               h: sprites?.bone?.height || 26,
               isSky,
               points: isSky ? 15 : 5,
-              bob: Math.random() * Math.PI * 2
+              bob: Math.random() * Math.PI * 2,
+              missed: false
             });
           }
           g.boneTimer = isSky ? 1.8 + Math.random() * 1.1 : 1.45 + Math.random() * 1.1;
@@ -551,13 +612,58 @@ export default function FuyuSkyRun({
               g.status = 'gameover';
               sfx.stopFlightMusic();
               sfx.gameOver(mutedRef.current);
+              let prevBest = 0;
+              try {
+                prevBest = Number(localStorage.getItem(BEST_SCORE_KEY)) || 0;
+              } catch {
+                prevBest = 0;
+              }
+              const newBest = Math.max(prevBest, g.score);
+              try {
+                localStorage.setItem(BEST_SCORE_KEY, String(newBest));
+              } catch {
+                // ignore storage errors
+              }
+              gameOverAtRef.current = performance.now();
+              setGameOverSummary({
+                score: g.score,
+                bestScore: newBest,
+                prevBest,
+                isNewRecord: g.score > prevBest,
+                diff: g.score > prevBest ? g.score - prevBest : Math.max(0, prevBest - g.score)
+              });
               setUiState('gameover');
               if (onGameOverRef.current) {
-                onGameOverRef.current(g.score);
+                Promise.resolve(onGameOverRef.current(g.score)).catch(() => {});
               }
               break;
             } else {
               sfx.hit(mutedRef.current);
+            }
+          } else if (
+            g.invulnTimer <= 0 &&
+            (!g.onGround || g.isFlying) &&
+            !obs.nearMissed
+          ) {
+            if (
+              fx < obs.x + obs.w + 8 &&
+              fx + fw > obs.x - 8 &&
+              fy < obsY + obs.h + 26 &&
+              fy + fh > obsY - 26
+            ) {
+              obs.grazed = true;
+            }
+            if (obs.grazed && obs.x + obs.w < fx) {
+              obs.nearMissed = true;
+              g.score += 10;
+              g.popups.push({
+                x: FUYU_X + 44,
+                y: Math.max(46, g.fuyuY - 8),
+                text: '¡POR LOS PELOS! +10',
+                color: '#38BDF8',
+                life: 0.95
+              });
+              sfx.nearMiss(mutedRef.current);
             }
           }
         }
@@ -567,24 +673,35 @@ export default function FuyuSkyRun({
           const b = g.bones[i];
           b.x -= g.speed * dt;
           b.bob += dt * 5;
+          if (!b.missed && b.x + b.w < FUYU_X - 10) {
+            b.missed = true;
+            g.boneStreak = 0;
+            g.comboMult = 1;
+            g.comboTimer = 0;
+          }
           if (b.x + b.w < -30) {
             g.bones.splice(i, 1);
             continue;
           }
+          const boneY = b.isSky ? b.y : b.y + g.cameraY;
           if (
             fx < b.x + b.w &&
             fx + fw > b.x &&
-            fy < b.y + b.h &&
-            fy + fh > b.y
+            fy < boneY + b.h &&
+            fy + fh > boneY
           ) {
             g.bones.splice(i, 1);
-            g.score += b.points;
+            g.boneStreak += 1;
+            g.comboMult = Math.min(4, Math.max(1, g.boneStreak));
+            g.comboTimer = COMBO_DURATION;
+            const gained = b.points * g.comboMult;
+            g.score += gained;
             g.popups.push({
               x: b.x + b.w / 2,
-              y: b.y,
-              text: `+${b.points}`,
-              color: b.isSky ? '#FDE047' : '#FFFFFF',
-              life: 0.75
+              y: boneY,
+              text: g.comboMult > 1 ? `+${gained} x${g.comboMult}` : `+${gained}`,
+              color: g.comboMult >= 3 ? '#38BDF8' : b.isSky ? '#FDE047' : '#FFFFFF',
+              life: 0.8
             });
             g.energy = Math.min(100, g.energy + BONE_ENERGY);
             if (!g.isFlying && g.energy >= 100) {
@@ -606,7 +723,7 @@ export default function FuyuSkyRun({
               sfx.takeoff(mutedRef.current);
               sfx.startFlightMusic(mutedRef.current);
             } else {
-              sfx.bone(mutedRef.current);
+              sfx.bone(mutedRef.current, g.comboMult);
             }
           }
         }
@@ -801,7 +918,17 @@ export default function FuyuSkyRun({
                 : sprites.smallDogs[active.frame % sprites.smallDogs.length];
           const drawY = obs.type === 'ground' ? obs.y + camY : obs.y;
           if (img && drawY < H + 40) {
+            ctx.save();
+            if (obs.type === 'ground') {
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+              ctx.fillRect(Math.round(obs.x) + 4, Math.round(drawY + obs.h - 2), obs.w - 8, 5);
+            }
+            ctx.shadowColor = 'rgba(15, 23, 42, 0.92)';
+            ctx.shadowBlur = 6;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 2;
             ctx.drawImage(img, Math.round(obs.x), Math.round(drawY));
+            ctx.restore();
           }
         }
       }
@@ -884,6 +1011,22 @@ export default function FuyuSkyRun({
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 11px monospace';
       ctx.fillText(isFlying ? 'FUYUR!' : 'ENERGÍA', 186, 25);
+
+      // Combo HUD (x2, x3, x4 + 2s timer bar)
+      if (active && active.comboMult > 1 && active.comboTimer > 0) {
+        const comboColor =
+          active.comboMult >= 4 ? '#F472B6' : active.comboMult === 3 ? '#38BDF8' : '#FACC15';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+        ctx.fillRect(42, 32, 136, 12);
+        ctx.fillStyle = '#1E293B';
+        ctx.fillRect(44, 34, 132, 8);
+        const comboW = Math.round((active.comboTimer / COMBO_DURATION) * 132);
+        ctx.fillStyle = comboColor;
+        ctx.fillRect(44, 34, comboW, 8);
+        ctx.fillStyle = comboColor;
+        ctx.font = 'bold 11px monospace';
+        ctx.fillText(`COMBO x${active.comboMult}`, 186, 42);
+      }
 
       // Score points & season pill
       const pts = active ? active.score : 0;
@@ -999,15 +1142,20 @@ export default function FuyuSkyRun({
           </div>
         )}
 
-        {/* Street Fighter 2 Style Game Over Screen */}
+        {/* Game Over Screen */}
         {uiState === 'gameover' && !modalOpen && (
-          <div className="absolute inset-0 z-10 bg-[#090F1E]/95 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div
+            onClick={(e) => {
+              if (e.target.closest('button, input, textarea, select, a, form')) return;
+              if (performance.now() - gameOverAtRef.current > 180) {
+                resetAndStart();
+              }
+            }}
+            className="absolute inset-0 z-10 bg-[#090F1E]/95 flex items-center justify-center p-3 sm:p-5 overflow-y-auto cursor-pointer"
+          >
             <div className="w-full max-w-xl flex flex-row items-center gap-3.5 sm:gap-6">
               <div className="shrink-0 flex flex-col items-center space-y-1.5">
-                <p className="font-display text-sm sm:text-xl font-bold text-white leading-none">
-                  Puntos: <span className="text-[#00DCDC]">{gameRef.current?.score || 0} pts</span>
-                </p>
-                <div className="relative w-24 h-24 sm:w-40 sm:h-40 rounded-xl overflow-hidden border-2 border-rose-500/75 shadow-2xl">
+                <div className="relative w-24 h-24 sm:w-36 sm:h-36 rounded-xl overflow-hidden border-2 border-rose-500/75 shadow-2xl">
                   <img
                     src={gameoverFuyu}
                     alt="Fuyu derrotado"
@@ -1015,7 +1163,7 @@ export default function FuyuSkyRun({
                   />
                   <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent pt-5 pb-1.5 px-2 text-center">
                     <p
-                      className="font-display text-xs sm:text-lg font-black uppercase tracking-wider text-rose-500 leading-none"
+                      className="font-display text-xs sm:text-base font-black uppercase tracking-wider text-rose-500 leading-none"
                       style={{ textShadow: '0 2px 0 #000' }}
                     >
                       GAME OVER
@@ -1024,18 +1172,61 @@ export default function FuyuSkyRun({
                 </div>
               </div>
 
-              <div className="flex-1 min-w-0 text-left space-y-2.5">
+              <div className="flex-1 min-w-0 text-left space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                      Esta partida
+                    </p>
+                    <p className="font-display text-base sm:text-xl font-bold text-[#00DCDC] leading-tight">
+                      {gameOverSummary.score} pts
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5">
+                    <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                      Mejor marca
+                    </p>
+                    <p className="font-display text-base sm:text-xl font-bold text-amber-300 leading-tight">
+                      {gameOverSummary.bestScore} pts
+                    </p>
+                  </div>
+                </div>
+
+                <p
+                  className={`text-xs font-mono font-bold ${
+                    gameOverSummary.isNewRecord
+                      ? 'text-emerald-300'
+                      : gameOverSummary.score === gameOverSummary.prevBest && gameOverSummary.score > 0
+                        ? 'text-amber-300'
+                        : 'text-zinc-300'
+                  }`}
+                >
+                  {gameOverSummary.isNewRecord
+                    ? gameOverSummary.prevBest > 0
+                      ? `¡Nuevo récord! Superaste tu marca por +${gameOverSummary.diff} pts`
+                      : `¡Primera marca personal! (${gameOverSummary.score} pts)`
+                    : gameOverSummary.score === gameOverSummary.prevBest && gameOverSummary.score > 0
+                      ? '¡Empataste tu mejor marca!'
+                      : gameOverSummary.prevBest > 0
+                        ? `Te faltaron ${gameOverSummary.diff} pts para el récord`
+                        : '¡Recoge huesos para estrenar marca!'}
+                </p>
+
                 {gameOverContent ? (
                   gameOverContent
                 ) : (
                   <button
                     type="button"
                     onClick={resetAndStart}
-                    className="font-mono text-xs font-bold bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-5 py-2.5 rounded-full transition cursor-pointer"
+                    className="font-mono text-xs font-bold bg-[#00DCDC] hover:bg-cyan-300 text-[#081020] px-5 py-2 rounded-full transition cursor-pointer"
                   >
                     Jugar de nuevo
                   </button>
                 )}
+
+                <p className="text-[11px] font-mono text-zinc-400">
+                  Toca en cualquier parte o pulsa ESPACIO para reintentar
+                </p>
               </div>
             </div>
           </div>
