@@ -141,6 +141,50 @@ function drawHeart(ctx, x, y, filled) {
   }
 }
 
+function sampleSkyPalette(bgImg, fallbackTop, fallbackBottom) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 4;
+    const cctx = c.getContext('2d');
+    // Sample middle 40% of the very top strip (avoids edge trees)
+    const sx = Math.floor(bgImg.width * 0.3);
+    const sw = Math.floor(bgImg.width * 0.4);
+    cctx.drawImage(bgImg, sx, 0, sw, 6, 0, 0, 32, 4);
+    const data = cctx.getImageData(0, 0, 32, 4).data;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    const count = data.length / 4;
+    for (let i = 0; i < data.length; i += 4) {
+      r += data[i];
+      g += data[i + 1];
+      b += data[i + 2];
+    }
+    r = Math.round(r / count);
+    g = Math.round(g / count);
+    b = Math.round(b / count);
+    const zr = Math.max(12, Math.round(r * 0.72));
+    const zg = Math.max(20, Math.round(g * 0.78));
+    const zb = Math.min(255, Math.round(b * 0.96 + 12));
+    return {
+      r,
+      g,
+      b,
+      edge: `rgb(${r}, ${g}, ${b})`,
+      zenith: `rgb(${zr}, ${zg}, ${zb})`
+    };
+  } catch {
+    return {
+      r: null,
+      g: null,
+      b: null,
+      edge: fallbackBottom,
+      zenith: fallbackTop
+    };
+  }
+}
+
 export function formatScoreTime(seconds) {
   const s = Math.max(0, Number(seconds) || 0);
   const mins = Math.floor(s / 60);
@@ -599,22 +643,25 @@ export default function FuyuSkyRun({
       const seasonIdx = active ? active.lastSeasonIdx : 0;
       const season = SEASONS[seasonIdx];
       const camY = Math.round(active ? active.cameraY : 0);
+      const bgImg = sprites?.backgrounds?.[season.id];
 
-      // High-altitude sky backdrop (visible above background as camera rises)
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
-      skyGrad.addColorStop(0, season.skyTop);
-      skyGrad.addColorStop(1, season.skyBottom);
+      let skyPal = null;
+      if (bgImg) {
+        if (!sprites._skyPalettes) sprites._skyPalettes = {};
+        if (!sprites._skyPalettes[season.id]) {
+          sprites._skyPalettes[season.id] = sampleSkyPalette(bgImg, season.skyTop, season.skyBottom);
+        }
+        skyPal = sprites._skyPalettes[season.id];
+      }
+
+      // High-altitude sky backdrop matched to the seasonal background art
+      const gradBottom = bgImg && camY < H ? Math.max(120, camY + 12) : H;
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, gradBottom);
+      skyGrad.addColorStop(0, skyPal ? skyPal.zenith : season.skyTop);
+      skyGrad.addColorStop(1, skyPal ? skyPal.edge : season.skyBottom);
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, W, H);
 
-      if (active && camY > 20) {
-        const skyAlpha = Math.min(1, (camY - 20) / 140);
-        for (const bc of active.bgClouds) {
-          drawPixelCloud(ctx, bc.x, bc.y, bc.scale, 0.55 * skyAlpha);
-        }
-      }
-
-      const bgImg = sprites?.backgrounds?.[season.id];
       if (bgImg && camY < H) {
         const bgW = bgImg.width;
         const period = bgW * 2;
@@ -631,6 +678,15 @@ export default function FuyuSkyRun({
           } else {
             ctx.drawImage(bgImg, tx, camY, bgW, GROUND_Y);
           }
+        }
+        // Softly dissolve top edge of background image into the sky above when rising
+        if (camY > 0 && skyPal && skyPal.r !== null) {
+          const seamAlpha = Math.min(1, camY / 28);
+          const seamGrad = ctx.createLinearGradient(0, camY, 0, camY + 72);
+          seamGrad.addColorStop(0, `rgba(${skyPal.r}, ${skyPal.g}, ${skyPal.b}, ${seamAlpha})`);
+          seamGrad.addColorStop(1, `rgba(${skyPal.r}, ${skyPal.g}, ${skyPal.b}, 0)`);
+          ctx.fillStyle = seamGrad;
+          ctx.fillRect(0, camY, W, 72);
         }
         // Subtle contrast wash near ground so sprites pop cleanly
         const wash = ctx.createLinearGradient(0, GROUND_Y - 110 + camY, 0, GROUND_Y + camY);
@@ -665,6 +721,16 @@ export default function FuyuSkyRun({
           ctx.fillRect(hx + 52, GROUND_Y - 72 + camY, 108, 22);
           ctx.fillStyle = season.hillNear;
           ctx.fillRect(hx + 120, GROUND_Y - 34 + camY, 160, 34);
+        }
+      }
+
+      // High-altitude background clouds
+      if (active && camY > 25) {
+        const skyAlpha = Math.min(1, (camY - 25) / 120);
+        for (const bc of active.bgClouds) {
+          if (bc.y < camY + 60) {
+            drawPixelCloud(ctx, bc.x, bc.y, bc.scale, 0.52 * skyAlpha);
+          }
         }
       }
 
