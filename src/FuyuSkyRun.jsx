@@ -15,6 +15,7 @@ const MAX_LIVES = 1;
 const BONE_ENERGY = 20; // 5 bones -> 100%
 const FLIGHT_DRAIN_PER_SEC = 9.0; // ~11s flight without extra bones
 const SKY_CAMERA_Y = 340; // Camera rises high into the clouds so ground disappears
+const SEASON_DURATION = 50; // ~50s per season
 const COMBO_DURATION = 2.0;
 const COYOTE_TIME = 0.11;
 const JUMP_BUFFER_TIME = 0.13;
@@ -27,16 +28,46 @@ const BALLOON_COLORS = [
   { main: '#F472B6', hi: '#FBCFE8', dx: 20, dy: -34 }
 ];
 
-function drawPixelCloud(ctx, x, y, scale = 1, alpha = 0.8) {
+function drawPixelCloud(ctx, x, y, scale = 1, alpha = 0.8, storm = false) {
   const s = scale;
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = storm ? '#64748B' : '#FFFFFF';
   ctx.fillRect(Math.round(x + 14 * s), Math.round(y), Math.round(46 * s), Math.round(14 * s));
   ctx.fillRect(Math.round(x + 4 * s), Math.round(y + 8 * s), Math.round(68 * s), Math.round(16 * s));
   ctx.fillRect(Math.round(x), Math.round(y + 14 * s), Math.round(78 * s), Math.round(12 * s));
-  ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+  ctx.fillStyle = storm ? 'rgba(51, 65, 85, 0.9)' : 'rgba(224, 242, 254, 0.85)';
   ctx.fillRect(Math.round(x + 6 * s), Math.round(y + 22 * s), Math.round(66 * s), Math.round(4 * s));
+  ctx.restore();
+}
+
+function drawMudPuddle(ctx, x, y, w, h) {
+  const rx = Math.round(x);
+  const ry = Math.round(y);
+  ctx.fillStyle = '#451A03';
+  ctx.fillRect(rx + 4, ry + 2, w - 8, h);
+  ctx.fillStyle = '#78350F';
+  ctx.fillRect(rx, ry + 4, w, h - 4);
+  ctx.fillStyle = '#92400E';
+  ctx.fillRect(rx + 8, ry + 5, w - 16, 4);
+  ctx.fillStyle = '#D97706';
+  ctx.fillRect(rx + 14, ry + 6, 12, 2);
+  ctx.fillRect(rx + w - 24, ry + 7, 8, 2);
+}
+
+function drawPlaneWarning(ctx, y, now) {
+  const blink = Math.floor(now / 90) % 2 === 0;
+  const wy = Math.max(38, Math.min(H - 38, Math.round(y + 18)));
+  ctx.save();
+  ctx.fillStyle = blink ? '#EF4444' : '#F97316';
+  ctx.fillRect(W - 32, wy - 12, 22, 24);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(W - 32, wy - 12, 22, 24);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('!', W - 21, wy + 6);
   ctx.restore();
 }
 
@@ -221,7 +252,16 @@ export default function FuyuSkyRun({
     } catch {
       savedBest = 0;
     }
-    return { score: 0, bestScore: savedBest, prevBest: savedBest, isNewRecord: false, diff: 0 };
+    return {
+      score: 0,
+      bestScore: savedBest,
+      prevBest: savedBest,
+      isNewRecord: false,
+      diff: 0,
+      seasonName: 'Primavera',
+      seasonEmoji: '🌸',
+      cycles: 0
+    };
   });
   const gameOverAtRef = useRef(0);
   const [muted, setMuted] = useState(false);
@@ -278,8 +318,21 @@ export default function FuyuSkyRun({
       boneTimer: 1.2,
       fgCloudTimer: 0.35,
       lastSeasonIdx: 0,
+      prevSeasonIdx: 0,
+      seasonBlend: 1,
       seasonBannerTimer: 2.2,
+      seasonGraceTimer: 0,
+      cycleCount: 0,
+      mudSlowTimer: 0,
+      windCooldown: 7.5,
+      windWarningTimer: 0,
+      windActiveTimer: 0,
+      slipTimer: 0,
+      winterCurrentDir: 1,
+      winterCurrentTimer: 4.5,
       obstacles: [],
+      planeWarnings: [],
+      mudPuddles: [],
       bones: [],
       fgClouds: [],
       bgClouds: Array.from({ length: 6 }, (_, idx) => ({
@@ -290,7 +343,7 @@ export default function FuyuSkyRun({
       })),
       sparkles: [],
       popups: [],
-      particles: Array.from({ length: 24 }, () => ({
+      particles: Array.from({ length: 36 }, () => ({
         x: Math.random() * W,
         y: Math.random() * (GROUND_Y - 20),
         vx: -25 - Math.random() * 40,
@@ -329,7 +382,7 @@ export default function FuyuSkyRun({
       g.flapTimer = 0.16;
       sfx.flap(mutedRef.current);
     } else if (!g.isParachuting) {
-      if (g.onGround || g.coyoteTimer > 0) {
+      if ((g.onGround || g.coyoteTimer > 0) && g.slipTimer <= 0) {
         g.fuyuVy = -605;
         g.onGround = false;
         g.coyoteTimer = 0;
@@ -374,11 +427,65 @@ export default function FuyuSkyRun({
         g.elapsed += dt;
         g.animTime += dt;
         g.frame = Math.floor(g.animTime * 9);
-        g.speed = Math.min(620, 300 + g.elapsed * 2.4);
+
+        const seasonIdx = Math.floor(g.elapsed / SEASON_DURATION) % SEASONS.length;
+        const season = SEASONS[seasonIdx];
+        const cycleCount = Math.floor(g.elapsed / (SEASON_DURATION * SEASONS.length));
+        g.cycleCount = cycleCount;
+
+        if (seasonIdx !== g.lastSeasonIdx) {
+          g.prevSeasonIdx = g.lastSeasonIdx;
+          g.lastSeasonIdx = seasonIdx;
+          g.seasonBlend = 0;
+          g.seasonBannerTimer = 2.6;
+          g.seasonGraceTimer = 2.0; // No new obstacles right on season transition
+          sfx.season(mutedRef.current);
+        }
+        if (g.seasonBlend < 1) {
+          g.seasonBlend = Math.min(1, g.seasonBlend + dt / 1.5);
+        }
+        if (g.seasonGraceTimer > 0) {
+          g.seasonGraceTimer = Math.max(0, g.seasonGraceTimer - dt);
+        }
+
+        if (g.mudSlowTimer > 0) g.mudSlowTimer = Math.max(0, g.mudSlowTimer - dt);
+        if (g.slipTimer > 0) g.slipTimer = Math.max(0, g.slipTimer - dt);
+
+        // Autumn wind gusts (1s warning before gust)
+        if (season.id === 'autumn' && !g.isFlying && !g.isParachuting) {
+          if (g.windWarningTimer > 0) {
+            g.windWarningTimer = Math.max(0, g.windWarningTimer - dt);
+            if (g.windWarningTimer <= 0) {
+              g.windActiveTimer = 3.8;
+            }
+          } else if (g.windActiveTimer > 0) {
+            g.windActiveTimer = Math.max(0, g.windActiveTimer - dt);
+            if (g.windActiveTimer <= 0) {
+              g.windCooldown = 8.0 + Math.random() * 4.0;
+            }
+          } else {
+            g.windCooldown -= dt;
+            if (g.windCooldown <= 0) {
+              g.windWarningTimer = 1.0;
+              sfx.windWarn(mutedRef.current);
+            }
+          }
+        } else {
+          g.windWarningTimer = 0;
+          g.windActiveTimer = 0;
+        }
+
+        // Speed scales with elapsed time and completed cycles, modified by mud & wind
+        const baseSpeed = Math.min(720, 300 + g.elapsed * 1.6 + cycleCount * 38);
+        let speedMult = 1;
+        if (g.mudSlowTimer > 0) speedMult *= 0.68;
+        if (g.windActiveTimer > 0) speedMult *= 0.78;
+        g.speed = baseSpeed * speedMult;
+
         g.groundScroll = (g.groundScroll + g.speed * dt) % 48;
         g.hillScroll = (g.hillScroll + g.speed * 0.25 * dt) % 240;
         g.cloudScroll = (g.cloudScroll + g.speed * 0.12 * dt) % 880;
-        const bgW = sprites?.backgrounds?.[SEASONS[g.lastSeasonIdx].id]?.width || 2780;
+        const bgW = sprites?.backgrounds?.[season.id]?.width || 2780;
         g.bgScroll = (g.bgScroll + g.speed * 0.35 * dt) % (bgW * 2);
 
         if (g.invulnTimer > 0) g.invulnTimer = Math.max(0, g.invulnTimer - dt);
@@ -394,19 +501,25 @@ export default function FuyuSkyRun({
           }
         }
 
-        const seasonIdx = Math.floor(g.elapsed / 60) % SEASONS.length;
-        if (seasonIdx !== g.lastSeasonIdx) {
-          g.lastSeasonIdx = seasonIdx;
-          g.seasonBannerTimer = 2.6;
-          sfx.season(mutedRef.current);
-        }
-
         // Physics & vertical camera
         if (g.isFlying) {
           g.coyoteTimer = 0;
+          g.slipTimer = 0;
           g.cameraY = Math.min(SKY_CAMERA_Y, g.cameraY + 310 * dt);
-          g.energy = Math.max(0, g.energy - FLIGHT_DRAIN_PER_SEC * dt);
+          const drainRate = season.id === 'winter' ? FLIGHT_DRAIN_PER_SEC * 0.7 : FLIGHT_DRAIN_PER_SEC;
+          g.energy = Math.max(0, g.energy - drainRate * dt);
           g.fuyuVy += 740 * dt;
+
+          // Winter vertical wind currents during flight
+          if (season.id === 'winter') {
+            g.winterCurrentTimer -= dt;
+            if (g.winterCurrentTimer <= 0) {
+              g.winterCurrentDir *= -1;
+              g.winterCurrentTimer = 4.2 + Math.random() * 1.5;
+            }
+            g.fuyuVy += g.winterCurrentDir * 155 * dt;
+          }
+
           g.fuyuVy = Math.min(290, g.fuyuVy);
           g.fuyuY += g.fuyuVy * dt;
 
@@ -430,6 +543,7 @@ export default function FuyuSkyRun({
           }
         } else if (g.isParachuting) {
           g.coyoteTimer = 0;
+          g.slipTimer = 0;
           g.cameraY = Math.max(0, g.cameraY - 125 * dt);
           // Gentle slow descent with colorful balloons
           g.fuyuVy = Math.min(78, g.fuyuVy + 160 * dt);
@@ -465,11 +579,16 @@ export default function FuyuSkyRun({
             g.coyoteTimer = Math.max(0, g.coyoteTimer - dt);
           }
           g.cameraY = Math.max(0, g.cameraY - 300 * dt);
-          g.fuyuVy += 1740 * dt;
+          const gravity = g.windActiveTimer > 0 ? 1740 * 1.24 : 1740;
+          g.fuyuVy += gravity * dt;
           g.fuyuY += g.fuyuVy * dt;
           if (g.fuyuY >= GROUND_Y - FUYU_H) {
+            const wasAirborne = !g.onGround;
             g.fuyuY = GROUND_Y - FUYU_H;
-            if (g.jumpBufferTimer > 0) {
+            if (wasAirborne && season.id === 'winter') {
+              g.slipTimer = 0.2;
+            }
+            if (g.jumpBufferTimer > 0 && g.slipTimer <= 0) {
               g.fuyuVy = -605;
               g.onGround = false;
               g.coyoteTimer = 0;
@@ -514,67 +633,111 @@ export default function FuyuSkyRun({
           }
         }
 
-        // Spawn obstacles
-        g.spawnTimer -= dt;
-        if (g.spawnTimer <= 0) {
-          if (g.isFlying) {
-            const planeSprite = sprites?.planes[SEASONS[seasonIdx].id];
+        // Plane entry warnings countdown -> spawn plane
+        for (let i = g.planeWarnings.length - 1; i >= 0; i--) {
+          const pwObj = g.planeWarnings[i];
+          pwObj.timer -= dt;
+          if (pwObj.timer <= 0) {
+            g.planeWarnings.splice(i, 1);
+            const planeSprite = sprites?.planes[pwObj.seasonId || season.id];
             const pw = planeSprite?.width || 68;
             const ph = planeSprite?.height || 44;
-            const maxPlaneY = g.cameraY > 80 ? H - FUYUR_H - 96 : GROUND_Y - FUYUR_H - 96;
-            const planeY = 48 + Math.random() * maxPlaneY;
             g.obstacles.push({
               type: 'plane',
               x: W + 24,
-              y: planeY,
+              y: pwObj.y,
               w: pw,
               h: ph,
               speedMult: 1.18,
               grazed: false,
               nearMissed: false
             });
-            g.spawnTimer = Math.max(0.7, 1.3 - g.elapsed * 0.002 + Math.random() * 0.5);
-          } else if (!g.isParachuting && g.cameraY < 20) {
-            const isHedge = Math.random() < 0.58;
-            const hedgeSprite = sprites?.hedges[SEASONS[seasonIdx].id];
-            const dogSprite = sprites?.smallDogs?.[0];
-            const ow = isHedge ? hedgeSprite?.width || 52 : dogSprite?.width || 53;
-            const oh = isHedge ? hedgeSprite?.height || 44 : dogSprite?.height || 34;
-            g.obstacles.push({
-              type: 'ground',
-              kind: isHedge ? 'hedge' : 'dog',
-              x: W + 24,
-              y: GROUND_Y - oh,
-              w: ow,
-              h: oh,
-              speedMult: isHedge ? 1 : 1.08,
-              grazed: false,
-              nearMissed: false
-            });
-            g.spawnTimer = Math.max(0.8, 1.45 - g.elapsed * 0.0025 + Math.random() * 0.55);
           }
         }
 
-        // Spawn bones (ground = 5 pts, sky = 15 pts glowing bone)
+        // Spawn obstacles (blocked during 2s season transition grace period)
+        const densityMult = Math.pow(0.92, cycleCount);
+        g.spawnTimer -= dt;
+        if (g.spawnTimer <= 0 && g.seasonGraceTimer <= 0) {
+          if (g.isFlying) {
+            const maxPlaneY = g.cameraY > 80 ? H - FUYUR_H - 96 : GROUND_Y - FUYUR_H - 96;
+            const planeY = 48 + Math.random() * maxPlaneY;
+            g.planeWarnings.push({
+              y: planeY,
+              timer: 0.65,
+              seasonId: season.id
+            });
+            g.spawnTimer = Math.max(0.65, (1.28 - g.elapsed * 0.0018 + Math.random() * 0.45) * densityMult);
+          } else if (!g.isParachuting && g.cameraY < 20) {
+            if (season.id === 'summer' && Math.random() < 0.34) {
+              g.mudPuddles.push({
+                x: W + 24,
+                y: GROUND_Y - 4,
+                w: 66,
+                h: 12,
+                hit: false
+              });
+              g.spawnTimer = Math.max(0.7, (1.15 + Math.random() * 0.45) * densityMult);
+            } else {
+              const isHedge = Math.random() < 0.58;
+              const hedgeSprite = sprites?.hedges[season.id];
+              const dogSprite = sprites?.smallDogs?.[0];
+              const ow = isHedge ? hedgeSprite?.width || 52 : dogSprite?.width || 53;
+              const oh = isHedge ? hedgeSprite?.height || 44 : dogSprite?.height || 34;
+              g.obstacles.push({
+                type: 'ground',
+                kind: isHedge ? 'hedge' : 'dog',
+                x: W + 24,
+                y: GROUND_Y - oh,
+                w: ow,
+                h: oh,
+                speedMult: isHedge ? 1 : 1.08,
+                grazed: false,
+                nearMissed: false
+              });
+              g.spawnTimer = Math.max(0.75, (1.42 - g.elapsed * 0.002 + Math.random() * 0.5) * densityMult);
+            }
+          }
+        }
+
+        // Spawn bones (Spring = abundant, Summer = high arcs, Autumn = occasional 3x golden bones)
         g.boneTimer -= dt;
         if (g.boneTimer <= 0) {
           const isSky = g.isFlying;
-          const boneY = isSky
-            ? 56 + Math.random() * (g.cameraY > 80 ? H - 140 : GROUND_Y - 130)
-            : GROUND_Y - (Math.random() < 0.5 ? 92 : 44);
+          const isGolden = season.id === 'autumn' && Math.random() < 0.28;
+          let boneY;
+          if (isSky) {
+            boneY = 56 + Math.random() * (g.cameraY > 80 ? H - 140 : GROUND_Y - 130);
+          } else if (season.id === 'summer') {
+            boneY = GROUND_Y - (Math.random() < 0.72 ? 104 : 84);
+          } else if (isGolden) {
+            boneY = GROUND_Y - 102; // Higher/riskier arc for 3x golden bone
+          } else {
+            boneY = GROUND_Y - (Math.random() < 0.5 ? 92 : 44);
+          }
           if (isSky || (!g.isParachuting && g.cameraY < 20)) {
+            const basePts = isSky ? 15 : 5;
             g.bones.push({
               x: W + 24,
               y: boneY,
               w: sprites?.bone?.width || 27,
               h: sprites?.bone?.height || 26,
               isSky,
-              points: isSky ? 15 : 5,
+              isGolden,
+              points: isGolden ? basePts * 3 : basePts,
               bob: Math.random() * Math.PI * 2,
               missed: false
             });
           }
-          g.boneTimer = isSky ? 1.8 + Math.random() * 1.1 : 1.45 + Math.random() * 1.1;
+          if (isSky) {
+            g.boneTimer = 1.7 + Math.random() * 1.0;
+          } else if (season.id === 'spring') {
+            g.boneTimer = 1.15 + Math.random() * 0.75;
+          } else if (season.id === 'summer') {
+            g.boneTimer = 1.28 + Math.random() * 0.85;
+          } else {
+            g.boneTimer = 1.45 + Math.random() * 1.0;
+          }
         }
 
         // Forgiving hitbox around visual sprite
@@ -587,6 +750,36 @@ export default function FuyuSkyRun({
         const fy = g.fuyuY + 8;
         const fw = curW - 28;
         const fh = curH - 14;
+
+        // Summer mud puddles (non-lethal slow)
+        for (let i = g.mudPuddles.length - 1; i >= 0; i--) {
+          const mp = g.mudPuddles[i];
+          mp.x -= g.speed * dt;
+          if (mp.x + mp.w < -30) {
+            g.mudPuddles.splice(i, 1);
+            continue;
+          }
+          const mpY = mp.y + g.cameraY;
+          if (
+            !mp.hit &&
+            g.onGround &&
+            !g.isFlying &&
+            fx < mp.x + mp.w - 6 &&
+            fx + fw > mp.x + 6 &&
+            fy + fh >= mpY - 4
+          ) {
+            mp.hit = true;
+            g.mudSlowTimer = 0.9;
+            g.popups.push({
+              x: FUYU_X + 36,
+              y: g.fuyuY - 6,
+              text: '¡BARRO!',
+              color: '#F59E0B',
+              life: 0.7
+            });
+            sfx.mud(mutedRef.current);
+          }
+        }
 
         for (let i = g.obstacles.length - 1; i >= 0; i--) {
           const obs = g.obstacles[i];
@@ -630,7 +823,10 @@ export default function FuyuSkyRun({
                 bestScore: newBest,
                 prevBest,
                 isNewRecord: g.score > prevBest,
-                diff: g.score > prevBest ? g.score - prevBest : Math.max(0, prevBest - g.score)
+                diff: g.score > prevBest ? g.score - prevBest : Math.max(0, prevBest - g.score),
+                seasonName: season.name,
+                seasonEmoji: season.emoji,
+                cycles: cycleCount
               });
               setUiState('gameover');
               if (onGameOverRef.current) {
@@ -669,6 +865,8 @@ export default function FuyuSkyRun({
         }
 
         // Collect bones
+        const energyGainMult =
+          season.id === 'summer' ? 1.5 : season.id === 'winter' ? 0.75 : 1.0;
         for (let i = g.bones.length - 1; i >= 0; i--) {
           const b = g.bones[i];
           b.x -= g.speed * dt;
@@ -699,11 +897,15 @@ export default function FuyuSkyRun({
             g.popups.push({
               x: b.x + b.w / 2,
               y: boneY,
-              text: g.comboMult > 1 ? `+${gained} x${g.comboMult}` : `+${gained}`,
-              color: g.comboMult >= 3 ? '#38BDF8' : b.isSky ? '#FDE047' : '#FFFFFF',
-              life: 0.8
+              text: b.isGolden
+                ? `★ +${gained}${g.comboMult > 1 ? ` x${g.comboMult}` : ''}`
+                : g.comboMult > 1
+                  ? `+${gained} x${g.comboMult}`
+                  : `+${gained}`,
+              color: b.isGolden ? '#FACC15' : g.comboMult >= 3 ? '#38BDF8' : b.isSky ? '#FDE047' : '#FFFFFF',
+              life: 0.85
             });
-            g.energy = Math.min(100, g.energy + BONE_ENERGY);
+            g.energy = Math.min(100, g.energy + BONE_ENERGY * energyGainMult);
             if (!g.isFlying && g.energy >= 100) {
               g.isFlying = true;
               g.fuyuVy = -220;
@@ -744,12 +946,24 @@ export default function FuyuSkyRun({
         }
 
         // Ambient seasonal particles
+        const windActive = g.windWarningTimer > 0 || g.windActiveTimer > 0;
+        const winterFlight = g.isFlying && season.id === 'winter';
         for (const pt of g.particles) {
-          pt.x += (pt.vx - g.speed * 0.15) * dt;
-          pt.y += pt.vy * dt;
+          const vx = windActive
+            ? pt.vx - g.speed * 0.68
+            : winterFlight
+              ? pt.vx - g.speed * 0.35
+              : pt.vx - g.speed * 0.15;
+          const vy = winterFlight ? g.winterCurrentDir * 72 : windActive ? pt.vy * 0.45 : pt.vy;
+          pt.x += vx * dt;
+          pt.y += vy * dt;
           if (pt.x < -12) pt.x = W + 12;
-          if (pt.y > GROUND_Y - 6) {
+          const maxY = g.isFlying || season.id === 'winter' ? H - 6 : GROUND_Y - 6;
+          if (pt.y > maxY) {
             pt.y = -6;
+            pt.x = Math.random() * W;
+          } else if (pt.y < -8) {
+            pt.y = maxY;
             pt.x = Math.random() * W;
           }
         }
@@ -758,9 +972,13 @@ export default function FuyuSkyRun({
       // --- RENDER ---
       const active = gameRef.current;
       const seasonIdx = active ? active.lastSeasonIdx : 0;
+      const prevSeasonIdx = active ? active.prevSeasonIdx : 0;
+      const seasonBlend = active ? active.seasonBlend : 1;
       const season = SEASONS[seasonIdx];
+      const prevSeason = SEASONS[prevSeasonIdx];
       const camY = Math.round(active ? active.cameraY : 0);
       const bgImg = sprites?.backgrounds?.[season.id];
+      const prevBgImg = sprites?.backgrounds?.[prevSeason.id];
 
       let skyPal = null;
       if (bgImg) {
@@ -779,10 +997,13 @@ export default function FuyuSkyRun({
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, W, H);
 
-      if (bgImg && camY < H) {
-        const bgW = bgImg.width;
+      const drawTiledBg = (img, alpha = 1) => {
+        if (!img) return;
+        const bgW = img.width;
         const period = bgW * 2;
         const offset = Math.round((active ? active.bgScroll : 0) % period);
+        ctx.save();
+        ctx.globalAlpha = alpha;
         for (let tileIdx = 0; tileIdx < 3; tileIdx++) {
           const tx = -offset + tileIdx * bgW;
           if (tx + bgW < 0 || tx > W) continue;
@@ -790,11 +1011,21 @@ export default function FuyuSkyRun({
             ctx.save();
             ctx.translate(tx + bgW, camY);
             ctx.scale(-1, 1);
-            ctx.drawImage(bgImg, 0, 0, bgW, GROUND_Y);
+            ctx.drawImage(img, 0, 0, bgW, GROUND_Y);
             ctx.restore();
           } else {
-            ctx.drawImage(bgImg, tx, camY, bgW, GROUND_Y);
+            ctx.drawImage(img, tx, camY, bgW, GROUND_Y);
           }
+        }
+        ctx.restore();
+      };
+
+      if (bgImg && camY < H) {
+        if (seasonBlend < 1 && prevBgImg) {
+          drawTiledBg(prevBgImg, 1);
+          drawTiledBg(bgImg, seasonBlend);
+        } else {
+          drawTiledBg(bgImg, 1);
         }
         // Softly dissolve top edge of background image into the sky above when rising
         if (camY > 0 && skyPal && skyPal.r !== null) {
@@ -841,12 +1072,22 @@ export default function FuyuSkyRun({
         }
       }
 
-      // High-altitude background clouds
+      // Winter far-visibility mist (soft fog on right half, obstacles stay sharp in front)
+      if (season.id === 'winter') {
+        const mistGrad = ctx.createLinearGradient(W * 0.48, 0, W, 0);
+        mistGrad.addColorStop(0, 'rgba(224, 242, 254, 0)');
+        mistGrad.addColorStop(1, 'rgba(224, 242, 254, 0.24)');
+        ctx.fillStyle = mistGrad;
+        ctx.fillRect(W * 0.48, 0, W * 0.52, H);
+      }
+
+      // High-altitude background clouds (storm clouds in autumn)
+      const isStorm = season.id === 'autumn';
       if (active && camY > 25) {
         const skyAlpha = Math.min(1, (camY - 25) / 120);
         for (const bc of active.bgClouds) {
           if (bc.y < camY + 60) {
-            drawPixelCloud(ctx, bc.x, bc.y, bc.scale, 0.52 * skyAlpha);
+            drawPixelCloud(ctx, bc.x, bc.y, bc.scale, 0.52 * skyAlpha, isStorm);
           }
         }
       }
@@ -880,6 +1121,13 @@ export default function FuyuSkyRun({
           ctx.fillStyle = 'rgba(255,255,255,0.12)';
           ctx.fillRect(rx + 28, groundScreenY + 28, 10, 3);
         }
+
+        // Summer mud puddles (non-lethal)
+        if (active && active.mudPuddles.length > 0) {
+          for (const mp of active.mudPuddles) {
+            drawMudPuddle(ctx, mp.x, mp.y + camY, mp.w, mp.h);
+          }
+        }
       }
 
       // Bones & Obstacles
@@ -887,13 +1135,13 @@ export default function FuyuSkyRun({
         for (const b of active.bones) {
           const by = Math.round(b.y + Math.sin(b.bob) * 3 + (b.isSky ? 0 : camY));
           const bx = Math.round(b.x);
-          if (b.isSky) {
+          if (b.isSky || b.isGolden) {
             const cx = bx + b.w / 2;
             const cy = by + b.h / 2;
-            const pulse = 18 + Math.sin(now / 120 + b.bob) * 4;
+            const pulse = (b.isGolden ? 22 : 18) + Math.sin(now / 120 + b.bob) * 4;
             const aura = ctx.createRadialGradient(cx, cy, 4, cx, cy, pulse);
-            aura.addColorStop(0, 'rgba(253, 224, 71, 0.75)');
-            aura.addColorStop(0.6, 'rgba(56, 189, 248, 0.35)');
+            aura.addColorStop(0, b.isGolden ? 'rgba(250, 204, 21, 0.9)' : 'rgba(253, 224, 71, 0.75)');
+            aura.addColorStop(0.6, b.isGolden ? 'rgba(245, 158, 11, 0.45)' : 'rgba(56, 189, 248, 0.35)');
             aura.addColorStop(1, 'rgba(253, 224, 71, 0)');
             ctx.fillStyle = aura;
             ctx.beginPath();
@@ -901,7 +1149,7 @@ export default function FuyuSkyRun({
             ctx.fill();
             // Orbiting star pixels
             const ang = now / 220 + b.bob;
-            ctx.fillStyle = '#FEF08A';
+            ctx.fillStyle = b.isGolden ? '#FACC15' : '#FEF08A';
             ctx.fillRect(Math.round(cx + Math.cos(ang) * 15), Math.round(cy + Math.sin(ang) * 15), 3, 3);
             ctx.fillRect(Math.round(cx - Math.cos(ang) * 15), Math.round(cy - Math.sin(ang) * 15), 3, 3);
           }
@@ -930,6 +1178,10 @@ export default function FuyuSkyRun({
             ctx.drawImage(img, Math.round(obs.x), Math.round(drawY));
             ctx.restore();
           }
+        }
+        // Plane entry warnings
+        for (const pwObj of active.planeWarnings) {
+          drawPlaneWarning(ctx, pwObj.y, now);
         }
       }
 
@@ -963,7 +1215,15 @@ export default function FuyuSkyRun({
               !active?.onGround && active && sprites.fuyuJump
                 ? sprites.fuyuJump
                 : sprites.fuyuRun[frame % sprites.fuyuRun.length];
-            ctx.drawImage(fuyuSprite, FUYU_X, Math.round(fy));
+            if (active?.slipTimer > 0) {
+              ctx.save();
+              ctx.translate(FUYU_X + fuyuSprite.width / 2, Math.round(fy) + fuyuSprite.height / 2);
+              ctx.rotate(-0.12);
+              ctx.drawImage(fuyuSprite, -fuyuSprite.width / 2, -fuyuSprite.height / 2);
+              ctx.restore();
+            } else {
+              ctx.drawImage(fuyuSprite, FUYU_X, Math.round(fy));
+            }
           }
         }
       }
@@ -971,7 +1231,7 @@ export default function FuyuSkyRun({
       // Foreground clouds passing in front of Fuyu / Fuyur
       if (active && active.fgClouds.length > 0) {
         for (const fc of active.fgClouds) {
-          drawPixelCloud(ctx, fc.x, fc.y, fc.scale, fc.alpha);
+          drawPixelCloud(ctx, fc.x, fc.y, fc.scale, fc.alpha, isStorm);
         }
       }
 
@@ -1031,12 +1291,39 @@ export default function FuyuSkyRun({
       // Score points & season pill
       const pts = active ? active.score : 0;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
-      ctx.fillRect(W - 216, 12, 200, 24);
+      ctx.fillRect(W - 226, 12, 210, 24);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 12px monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(`${season.name.toUpperCase()} · ${pts} PTS`, W - 24, 28);
+      ctx.fillText(`${season.emoji} ${season.name.toUpperCase()} · ${pts} PTS`, W - 24, 28);
       ctx.textAlign = 'left';
+
+      // Autumn wind warning / gust indicator & Winter flight current indicator
+      if (active && (active.windWarningTimer > 0 || active.windActiveTimer > 0)) {
+        ctx.fillStyle = active.windWarningTimer > 0 ? 'rgba(234, 88, 12, 0.85)' : 'rgba(194, 65, 12, 0.82)';
+        ctx.fillRect(W - 226, 40, 210, 20);
+        ctx.fillStyle = '#FEF08A';
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(
+          active.windWarningTimer > 0 ? '💨 ¡VIENTO INMINENTE!' : '💨 VIENTO EN CONTRA',
+          W - 24,
+          54
+        );
+        ctx.textAlign = 'left';
+      } else if (active && active.isFlying && season.id === 'winter') {
+        ctx.fillStyle = 'rgba(30, 58, 138, 0.82)';
+        ctx.fillRect(W - 226, 40, 210, 20);
+        ctx.fillStyle = '#BAE6FD';
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(
+          active.winterCurrentDir < 0 ? '❄️ CORRIENTE ARRIBA ↑' : '❄️ CORRIENTE ABAJO ↓',
+          W - 24,
+          54
+        );
+        ctx.textAlign = 'left';
+      }
 
       // Transform / Season banner
       if (active && active.transformTimer > 0) {
@@ -1210,6 +1497,10 @@ export default function FuyuSkyRun({
                       : gameOverSummary.prevBest > 0
                         ? `Te faltaron ${gameOverSummary.diff} pts para el récord`
                         : '¡Recoge huesos para estrenar marca!'}
+                </p>
+
+                <p className="text-[11px] font-mono text-zinc-300">
+                  Estación: <span className="font-bold text-white">{gameOverSummary.seasonEmoji} {gameOverSummary.seasonName}</span> · Vueltas completas: <span className="font-bold text-white">{gameOverSummary.cycles}</span>
                 </p>
 
                 {gameOverContent ? (

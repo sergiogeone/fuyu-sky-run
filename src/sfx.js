@@ -210,6 +210,15 @@ export const sfx = {
     playTone(659, 0.08, 'triangle', 0.07, null, 0.08);
     playTone(784, 0.14, 'triangle', 0.08, null, 0.16);
   },
+  windWarn(muted) {
+    if (muted) return;
+    playTone(320, 0.18, 'triangle', 0.05, 520, 0);
+    playTone(480, 0.2, 'sine', 0.04, 280, 0.15);
+  },
+  mud(muted) {
+    if (muted) return;
+    playTone(170, 0.12, 'sawtooth', 0.06, 95, 0);
+  },
   gameOver(muted) {
     if (muted) return;
     playTone(392, 0.14, 'sawtooth', 0.08, 330, 0);
