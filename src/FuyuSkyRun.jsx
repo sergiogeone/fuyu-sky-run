@@ -61,20 +61,86 @@ function drawMudPuddle(ctx, x, y, w, h) {
   ctx.restore();
 }
 
-function drawPlaneWarning(ctx, y, now, curW) {
+function drawPlaneWarning(ctx, y, now, curW, vy = 0) {
   const blink = Math.floor(now / 90) % 2 === 0;
   const wy = Math.max(46, Math.min(H - 46, Math.round(y + 18)));
   ctx.save();
   ctx.fillStyle = blink ? '#EF4444' : '#F97316';
-  ctx.fillRect(curW - 34, wy - 12, 22, 24);
+  ctx.fillRect(curW - 36, wy - 12, 26, 24);
   ctx.strokeStyle = '#FFFFFF';
   ctx.lineWidth = 2;
-  ctx.strokeRect(curW - 34, wy - 12, 22, 24);
+  ctx.strokeRect(curW - 36, wy - 12, 26, 24);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 16px monospace';
+  ctx.font = 'bold 14px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('!', curW - 23, wy + 6);
+  const label = vy > 5 ? '!↘' : vy < -5 ? '!↗' : '!';
+  ctx.fillText(label, curW - 23, wy + 5);
   ctx.restore();
+}
+
+const PLANE_PATTERNS = [
+  'vertical_pair',
+  'offset_pair',
+  'staggered_trio',
+  'wall_gap',
+  'crossing'
+];
+
+function buildPlanePattern(pattern, flightProgress, planeH) {
+  const ph = planeH || 44;
+  const topY = 46;
+  const botY = H - ph - 34; // ~354 when ph=44
+  // Guaranteed passable gap: at least 2x Fuyur height (88px), wider early in flight
+  const gap = Math.round(138 - flightProgress * 40); // 138px -> 98px (>= 2.2x FUYUR_H)
+  const stagger = 0.44 - flightProgress * 0.14; // 0.44s -> 0.30s
+
+  if (pattern === 'vertical_pair') {
+    const centerY = 175 + (Math.random() - 0.5) * 60;
+    const highY = Math.max(topY, Math.round(centerY - gap / 2 - ph));
+    const lowY = Math.min(botY, Math.round(centerY + gap / 2));
+    return [
+      { y: highY, delay: 0, vy: 0 },
+      { y: lowY, delay: 0, vy: 0 }
+    ];
+  }
+
+  if (pattern === 'offset_pair') {
+    const highFirst = Math.random() < 0.5;
+    const yHigh = topY + Math.round(Math.random() * 44);
+    const yLow = botY - Math.round(Math.random() * 44);
+    return [
+      { y: highFirst ? yHigh : yLow, delay: 0, vy: 0 },
+      { y: highFirst ? yLow : yHigh, delay: stagger, vy: 0 }
+    ];
+  }
+
+  if (pattern === 'staggered_trio') {
+    const goDown = Math.random() < 0.5;
+    const midY = Math.round((topY + botY) / 2);
+    const ys = goDown ? [topY + 8, midY, botY - 8] : [botY - 8, midY, topY + 8];
+    const step = 0.38 - flightProgress * 0.1;
+    return [
+      { y: ys[0], delay: 0, vy: 0 },
+      { y: ys[1], delay: step, vy: 0 },
+      { y: ys[2], delay: step * 2, vy: 0 }
+    ];
+  }
+
+  if (pattern === 'wall_gap') {
+    const slots = [46, 102, 158, 214, 270, 326];
+    const posChoice = Math.random();
+    const gapTop = posChoice < 0.33 ? 46 : posChoice < 0.66 ? 148 : 246;
+    const gapBot = gapTop + gap;
+    return slots
+      .filter((sy) => sy + ph <= gapTop + 6 || sy >= gapBot - 6)
+      .map((sy) => ({ y: sy, delay: 0, vy: 0 }));
+  }
+
+  // 'crossing': two planes converging from opposite heights leaving a clear center gap
+  return [
+    { y: topY + 4, delay: 0, vy: 34 },
+    { y: botY - 4, delay: 0, vy: -34 }
+  ];
 }
 
 const SEASONS = [
@@ -350,6 +416,7 @@ export default function FuyuSkyRun({
       winterCurrentTimer: 4.5,
       obstacles: [],
       planeWarnings: [],
+      lastPlanePattern: null,
       mudPuddles: [],
       bones: [],
       fgClouds: [],
@@ -566,6 +633,7 @@ export default function FuyuSkyRun({
           if (g.energy <= 0) {
             g.isFlying = false;
             g.isParachuting = true;
+            g.planeWarnings = [];
             g.fuyuVy = 18;
             g.invulnTimer = Math.max(g.invulnTimer, 1.5);
             g.onGround = false;
@@ -676,6 +744,10 @@ export default function FuyuSkyRun({
         // Plane entry warnings countdown -> spawn plane
         for (let i = g.planeWarnings.length - 1; i >= 0; i--) {
           const pwObj = g.planeWarnings[i];
+          if ((pwObj.delay || 0) > 0) {
+            pwObj.delay -= dt;
+            continue;
+          }
           pwObj.timer -= dt;
           if (pwObj.timer <= 0) {
             g.planeWarnings.splice(i, 1);
@@ -686,6 +758,7 @@ export default function FuyuSkyRun({
               type: 'plane',
               x: W + 24,
               y: pwObj.y,
+              vy: pwObj.vy || 0,
               w: pw,
               h: ph,
               speedMult: 1.18,
@@ -700,17 +773,32 @@ export default function FuyuSkyRun({
         g.spawnTimer -= dt;
         if (g.spawnTimer <= 0 && g.seasonGraceTimer <= 0) {
           if (g.isFlying) {
-            const maxPlaneY = g.cameraY > 80 ? H - FUYUR_H - 96 : GROUND_Y - FUYUR_H - 96;
-            const planeY = 48 + Math.random() * maxPlaneY;
-            g.planeWarnings.push({
-              y: planeY,
-              timer: 0.65,
-              seasonId: season.id
-            });
-            // Plane frequency escalates smoothly toward the end of Fuyu flight
             const flightProgress = Math.max(0, Math.min(1, 1 - g.energy / 100));
-            const baseFlightInterval = 1.42 - flightProgress * 0.72;
-            g.spawnTimer = Math.max(0.58, (baseFlightInterval + Math.random() * 0.35) * densityMult);
+            const pool =
+              flightProgress < 0.25
+                ? ['vertical_pair', 'offset_pair', 'crossing']
+                : PLANE_PATTERNS;
+            const candidates = pool.filter((p) => p !== g.lastPlanePattern);
+            const chosen = candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
+            g.lastPlanePattern = chosen;
+
+            const planeSprite = sprites?.planes[season.id];
+            const planeH = planeSprite?.height || 44;
+            const items = buildPlanePattern(chosen, flightProgress, planeH);
+            const warnDur = Math.max(0.58, 0.76 - flightProgress * 0.14);
+            let maxDelay = 0;
+            for (const item of items) {
+              if (item.delay > maxDelay) maxDelay = item.delay;
+              g.planeWarnings.push({
+                y: item.y,
+                vy: item.vy || 0,
+                delay: item.delay || 0,
+                timer: warnDur,
+                seasonId: season.id
+              });
+            }
+            const breather = Math.max(0.65, (1.15 - flightProgress * 0.45) * densityMult);
+            g.spawnTimer = maxDelay + warnDur + breather;
           } else if (!g.isParachuting && g.cameraY < 20) {
             if (season.id === 'summer' && Math.random() < 0.34) {
               g.mudPuddles.push({
@@ -828,6 +916,9 @@ export default function FuyuSkyRun({
         for (let i = g.obstacles.length - 1; i >= 0; i--) {
           const obs = g.obstacles[i];
           obs.x -= g.speed * (obs.speedMult || 1) * dt;
+          if (obs.vy) {
+            obs.y = Math.max(38, Math.min(H - obs.h - 24, obs.y + obs.vy * dt));
+          }
           if (obs.x + obs.w < -30) {
             g.obstacles.splice(i, 1);
             continue;
@@ -952,6 +1043,8 @@ export default function FuyuSkyRun({
             g.energy = Math.min(100, g.energy + BONE_ENERGY * energyGainMult);
             if (!g.isFlying && g.energy >= 100) {
               g.isFlying = true;
+              g.spawnTimer = 0.75;
+              g.lastPlanePattern = null;
               g.fuyuVy = -220;
               g.flapTimer = 0.25;
               g.transformTimer = 1.6;
@@ -1230,7 +1323,9 @@ export default function FuyuSkyRun({
         }
         // Plane entry warnings
         for (const pwObj of active.planeWarnings) {
-          drawPlaneWarning(ctx, pwObj.y, now, W);
+          if ((pwObj.delay || 0) <= 0) {
+            drawPlaneWarning(ctx, pwObj.y, now, W, pwObj.vy || 0);
+          }
         }
       }
 
