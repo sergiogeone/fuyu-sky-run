@@ -17,7 +17,7 @@ const FUYUR_H = 44;
 const FUYU_X = 96;
 const MAX_LIVES = 1;
 const BONE_ENERGY = 20; // 5 bones -> 100%
-const FLIGHT_DRAIN_PER_SEC = 5.8; // ~17.2s base flight (15-20s)
+const FLIGHT_DRAIN_PER_SEC = 100 / 18; // Fixed 18s flight duration
 const SKY_CAMERA_Y = 340; // Camera rises high into the clouds so ground disappears
 const SEASON_DURATION = 50; // ~50s per season
 const COMBO_DURATION = 2.0;
@@ -603,8 +603,7 @@ export default function FuyuSkyRun({
           g.coyoteTimer = 0;
           g.slipTimer = 0;
           g.cameraY = Math.min(SKY_CAMERA_Y, g.cameraY + 310 * dt);
-          const drainRate = season.id === 'winter' ? FLIGHT_DRAIN_PER_SEC * 0.7 : FLIGHT_DRAIN_PER_SEC;
-          g.energy = Math.max(0, g.energy - drainRate * dt);
+          g.energy = Math.max(0, g.energy - FLIGHT_DRAIN_PER_SEC * dt);
           g.fuyuVy += 740 * dt;
 
           // Winter vertical wind currents during flight
@@ -761,7 +760,7 @@ export default function FuyuSkyRun({
               vy: pwObj.vy || 0,
               w: pw,
               h: ph,
-              speedMult: 1.18,
+              speedMult: 1.18 * (pwObj.speedScale || 1),
               grazed: false,
               nearMissed: false
             });
@@ -774,10 +773,14 @@ export default function FuyuSkyRun({
         if (g.spawnTimer <= 0 && g.seasonGraceTimer <= 0) {
           if (g.isFlying) {
             const flightProgress = Math.max(0, Math.min(1, 1 - g.energy / 100));
+            const third = flightProgress < 1 / 3 ? 0 : flightProgress < 2 / 3 ? 1 : 2;
             const pool =
-              flightProgress < 0.25
-                ? ['vertical_pair', 'offset_pair', 'crossing']
-                : PLANE_PATTERNS;
+              third === 0
+                ? ['vertical_pair', 'crossing']
+                : third === 1
+                  ? ['offset_pair', 'staggered_trio']
+                  : ['wall_gap'];
+            const speedScale = 1 + third * 0.15; // +15% plane speed per third
             const candidates = pool.filter((p) => p !== g.lastPlanePattern);
             const chosen = candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
             g.lastPlanePattern = chosen;
@@ -785,7 +788,7 @@ export default function FuyuSkyRun({
             const planeSprite = sprites?.planes[season.id];
             const planeH = planeSprite?.height || 44;
             const items = buildPlanePattern(chosen, flightProgress, planeH);
-            const warnDur = Math.max(0.58, 0.76 - flightProgress * 0.14);
+            const warnDur = Math.max(0.55, 0.76 - flightProgress * 0.16);
             let maxDelay = 0;
             for (const item of items) {
               if (item.delay > maxDelay) maxDelay = item.delay;
@@ -794,10 +797,11 @@ export default function FuyuSkyRun({
                 vy: item.vy || 0,
                 delay: item.delay || 0,
                 timer: warnDur,
+                speedScale,
                 seasonId: season.id
               });
             }
-            const breather = Math.max(0.65, (1.15 - flightProgress * 0.45) * densityMult);
+            const breather = Math.max(0.45, (1.05 - third * 0.25) * densityMult);
             g.spawnTimer = maxDelay + warnDur + breather;
           } else if (!g.isParachuting && g.cameraY < 20) {
             if (season.id === 'summer' && Math.random() < 0.34) {
@@ -976,12 +980,18 @@ export default function FuyuSkyRun({
             (!g.onGround || g.isFlying) &&
             !obs.nearMissed
           ) {
-            if (
-              fx < obs.x + obs.w + 8 &&
-              fx + fw > obs.x - 8 &&
-              fy < obsY + obs.h + 26 &&
-              fy + fh > obsY - 26
-            ) {
+            const nearVert = obs.type === 'plane' ? FUYUR_H / 2 : 26;
+            const nearHit =
+              obs.type === 'plane'
+                ? fx < obs.x + obs.w - padX &&
+                  fx + fw > obs.x + padX &&
+                  fy < obsY + obs.h - padY + nearVert &&
+                  fy + fh > obsY + padY - nearVert
+                : fx < obs.x + obs.w + 8 &&
+                  fx + fw > obs.x - 8 &&
+                  fy < obsY + obs.h + 26 &&
+                  fy + fh > obsY - 26;
+            if (nearHit) {
               obs.grazed = true;
             }
             if (obs.grazed && obs.x + obs.w < fx) {
@@ -1040,7 +1050,9 @@ export default function FuyuSkyRun({
               color: b.isGolden ? '#FACC15' : g.comboMult >= 3 ? '#38BDF8' : b.isSky ? '#FDE047' : '#FFFFFF',
               life: 0.85
             });
-            g.energy = Math.min(100, g.energy + BONE_ENERGY * energyGainMult);
+            if (!g.isFlying) {
+              g.energy = Math.min(100, g.energy + BONE_ENERGY * energyGainMult);
+            }
             if (!g.isFlying && g.energy >= 100) {
               g.isFlying = true;
               g.spawnTimer = 0.75;
@@ -1405,19 +1417,31 @@ export default function FuyuSkyRun({
         drawHeart(ctx, hudPadX + l * 22, hudPadY + 2, l < lives);
       }
 
-      // Energy bar
+      // Energy bar (blinks and warns "¡ATERRIZANDO!" in the last 3s of flight)
       const energy = active ? active.energy : 0;
       const isFlying = active ? active.isFlying : false;
+      const isLandingSoon = isFlying && energy <= FLIGHT_DRAIN_PER_SEC * 3;
+      const landingBlink = isLandingSoon && Math.floor(now / 120) % 2 === 0;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
       ctx.fillRect(hudPadX + 26, hudPadY + 2, 136, 14);
       ctx.fillStyle = '#1E293B';
       ctx.fillRect(hudPadX + 28, hudPadY + 4, 132, 10);
       const barW = Math.round((energy / 100) * 132);
-      ctx.fillStyle = isFlying ? '#38BDF8' : '#FACC15';
+      ctx.fillStyle = isLandingSoon
+        ? landingBlink
+          ? '#EF4444'
+          : '#F97316'
+        : isFlying
+          ? '#38BDF8'
+          : '#FACC15';
       ctx.fillRect(hudPadX + 28, hudPadY + 4, barW, 10);
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = isLandingSoon && landingBlink ? '#FCA5A5' : '#FFFFFF';
       ctx.font = 'bold 11px monospace';
-      ctx.fillText(isFlying ? 'FUYUR!' : 'ENERGÍA', hudPadX + 170, hudPadY + 13);
+      ctx.fillText(
+        isLandingSoon ? '¡ATERRIZANDO!' : isFlying ? 'FUYUR!' : 'ENERGÍA',
+        hudPadX + 170,
+        hudPadY + 13
+      );
 
       // Combo HUD (x2, x3, x4 + 2s timer bar)
       if (active && active.comboMult > 1 && active.comboTimer > 0) {
